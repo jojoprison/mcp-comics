@@ -38,7 +38,7 @@ _ANONYMOUS_OPTS: dict[str, Any] = {
 
 _OWNER_ONLY_URL = "https://www.youtube.com/playlist?list=WL"
 
-# Аккаунт один, и частые запросы его погубят. Трек — это два запроса.
+# Аккаунт один, и частые запросы его погубят. Трек — это один запрос.
 _LOGINS_PER_HOUR = 20
 _logins: deque[float] = deque(maxlen=_LOGINS_PER_HOUR)
 
@@ -160,7 +160,9 @@ class YouTubeProvider(YtDlpProvider):
         # под этим текстом три месяца пряталось требование авторизации.
         info = await self._extract_info(url, download=False)
         self._require_single_track(info)
+        return self._describe(info)
 
+    def _describe(self, info: dict[str, Any]) -> ProbeResult:
         normalized_id = (
             str(info.get("id")) if info.get("id") is not None else None
         )
@@ -192,11 +194,18 @@ class YouTubeProvider(YtDlpProvider):
         # скачивание», как у SoundCloud, здесь не существует.
         Path(dest_dir).mkdir(parents=True, exist_ok=True)
 
-        probe = await self.probe(url)
-        if not probe.can_download:
-            raise PermissionError(probe.reason_if_denied or "Video unavailable")
+        # Один запрос на трек, а не два: чем реже ходим, тем позже YouTube
+        # закрывает адрес, и тем дольше живёт запасной аккаунт.
+        def refuse_unfit(info: dict[str, Any], *, incomplete: Any) -> None:
+            # yt-dlp зовёт это до загрузки. Записи плейлиста пропускаем:
+            # такую ссылку целиком отклонит проверка ниже.
+            if info.get("_type", "video") == "video":
+                self._require_single_track(info)
 
         outtmpl = str(Path(dest_dir) / "%(title).180B.%(ext)s")
-        info = await self._extract_info(url, download=True, outtmpl=outtmpl)
+        info = await self._extract_info(
+            url, download=True, outtmpl=outtmpl, match_filter=refuse_unfit
+        )
+        self._require_single_track(info)
 
-        return self._downloaded_path(info, dest_dir), probe
+        return self._downloaded_path(info, dest_dir), self._describe(info)

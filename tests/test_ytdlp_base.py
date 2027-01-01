@@ -282,8 +282,7 @@ def test_youtube_never_uses_the_generic_extractor() -> None:
     assert "Generic" not in loaded
 
 
-@pytest.mark.parametrize("provider", [YouTubeProvider, SoundCloudYtDlpProvider])
-@pytest.mark.parametrize(
+UNFIT = pytest.mark.parametrize(
     ("info", "text"),
     [
         ({"_type": "playlist", "entries": []}, "один трек"),
@@ -292,8 +291,10 @@ def test_youtube_never_uses_the_generic_extractor() -> None:
         ({"duration": 1201}, "20 минут"),
     ],
 )
-async def test_unfit_links_are_refused_before_download(
-    provider: type[YouTubeProvider],
+
+
+@UNFIT
+async def test_unfit_soundcloud_links_are_refused_before_download(
     info: dict[str, Any],
     text: str,
     tmp_path: Path,
@@ -307,11 +308,90 @@ async def test_unfit_links_are_refused_before_download(
         downloads.append(download)
         return info
 
-    monkeypatch.setattr(provider, "_run_ytdlp", fake_run)
+    monkeypatch.setattr(SoundCloudYtDlpProvider, "_run_ytdlp", fake_run)
     with pytest.raises(ProviderError, match=text) as caught:
-        await provider().download("u", str(tmp_path), respect_tou=False)
+        await SoundCloudYtDlpProvider().download(
+            "u", str(tmp_path), respect_tou=False
+        )
     assert downloads == [False]
     assert caught.value.retryable is False
+
+
+def _offline_youtube(
+    monkeypatch: pytest.MonkeyPatch, info: dict[str, Any]
+) -> tuple[list[str], list[str]]:
+    """Настоящий yt-dlp, у которого подменены только сеть и запись файла."""
+    from yt_dlp import YoutubeDL
+
+    asked: list[str] = []
+    written: list[str] = []
+    video = {"id": "x", "title": "Песня", "ext": "webm", "url": "http://x/a"}
+
+    def fake_extract(
+        self: Any, url: str, download: bool = True
+    ) -> dict[str, Any]:
+        asked.append(url)
+        base = {"extractor": "youtube", "extractor_key": "Youtube"}
+        source = info if "entries" in info else {**video, **info}
+        return self.process_ie_result({**base, **source}, download=download)
+
+    def fake_dl(
+        self: Any, name: str, info: Any, *a: Any, **kw: Any
+    ) -> tuple[bool, bool]:
+        written.append(name)
+        Path(name).write_bytes(b"audio")
+        return True, True
+
+    monkeypatch.setattr(YoutubeDL, "extract_info", fake_extract)
+    monkeypatch.setattr(YoutubeDL, "dl", fake_dl)
+    return asked, written
+
+
+@UNFIT
+async def test_unfit_youtube_links_are_refused_before_download(
+    info: dict[str, Any],
+    text: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked, written = _offline_youtube(monkeypatch, info)
+    with pytest.raises(ProviderError, match=text) as caught:
+        await YouTubeProvider().download("u", str(tmp_path))
+    assert (len(asked), written) == (1, [])
+    assert caught.value.retryable is False
+
+
+async def test_channel_with_a_long_first_video_is_called_a_channel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = {
+        "_type": "url",
+        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "ie_key": "Youtube",
+        "title": "Долгий ролик",
+        "duration": 9999,
+    }
+    _offline_youtube(
+        monkeypatch, {"_type": "playlist", "id": "p", "entries": [entry]}
+    )
+    with pytest.raises(ProviderError, match="один трек"):
+        await YouTubeProvider().download("u", str(tmp_path))
+
+
+async def test_youtube_track_costs_one_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked, written = _offline_youtube(
+        monkeypatch, {"duration": 200, "uploader": "Автор"}
+    )
+    path, probe = await YouTubeProvider().download("u", str(tmp_path))
+    assert (len(asked), written) == (1, [path])
+    assert Path(path).read_bytes() == b"audio"
+    assert (probe.title, probe.artist, probe.duration) == (
+        "Песня",
+        "Автор",
+        200,
+    )
 
 
 async def test_youtube_login_is_rationed(

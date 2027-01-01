@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from core.errors import AuthRequiredError, BotCheckError
+from core.errors import AuthRequiredError, BotCheckError, ProviderError
 from core.ports.provider_port import ProbeResult
 from core.settings import get_settings
 from providers.ytdlp_base import YtDlpProvider
@@ -28,6 +28,8 @@ _ANONYMOUS_OPTS: dict[str, Any] = {
         }
     },
 }
+
+_OWNER_ONLY_URL = "https://www.youtube.com/playlist?list=WL"
 
 
 class YouTubeProvider(YtDlpProvider):
@@ -57,6 +59,25 @@ class YouTubeProvider(YtDlpProvider):
             if cookies is None or not cookies.is_file():
                 raise
         return await super()._extract_info(url, download, outtmpl, **extra_opts)
+
+    async def login_problem(self) -> str | None:
+        """Чем плох запасной вход. None — жив или не настроен.
+
+        «Посмотреть позже» видит только владелец аккаунта, а обычный ролик
+        открывается и без входа, поэтому ничего не доказывает.
+        """
+        cookies = self._cookie_file()
+        if cookies is None:
+            return None
+        if not cookies.is_file():
+            return "файла cookies нет на сервере"
+        try:
+            await super()._extract_info(
+                _OWNER_ONLY_URL, False, extract_flat=True, playlistend=1
+            )
+        except ProviderError as exc:
+            return exc.technical
+        return None
 
     def _extra_ydl_opts(self) -> dict[str, Any]:
         # Это опции запасного шага, с cookies. Без них — `_ANONYMOUS_OPTS`.

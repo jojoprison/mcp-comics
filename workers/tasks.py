@@ -10,7 +10,7 @@ from arq.connections import RedisSettings
 from core.domain.job import Job, JobStatus
 from core.infra.db import create_db_and_tables, session_scope
 from core.services.download_orchestrator import process_job
-from core.services.owner_alert import alert_owner
+from core.services.owner_alert import alert_owner, warn_youtube_login
 from core.services.redelivery import redeliver_pending
 from core.services.retention import sweep_old_jobs
 from core.settings import get_settings
@@ -85,6 +85,10 @@ async def cleanup_storage(ctx: Any) -> None:
         )
 
 
+async def check_youtube_login(ctx: Any) -> None:
+    await warn_youtube_login()
+
+
 # Resolve Redis settings from env via our settings provider
 _settings = get_settings()
 
@@ -99,6 +103,7 @@ class WorkerSettings:  # pragma: no cover - settings container used by arq CLI
     cron_jobs = [
         cron(redeliver, minute=17),
         cron(cleanup_storage, hour=4, minute=41),
+        cron(check_youtube_login, weekday="mon", hour=11, minute=5),
     ]
     on_startup = startup
     on_shutdown = shutdown

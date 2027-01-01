@@ -31,10 +31,8 @@
 
 ## Открытые карточки
 
-- [PROV-3] 🔴 ссылка из YouTube-микса вешает загрузку и всю очередь — [`bugs/providers.md`](bugs/providers.md)
 - [PROV-4] 🟠 о смерти cookies YouTube узнаём только по жалобе — [`bugs/providers.md`](bugs/providers.md)
 - [PROV-5] 🔴 YouTube не отдаёт файлы на адрес сервера без cookies — [`bugs/providers.md`](bugs/providers.md)
-- [WRK-1] 🟠 задача, убитая таймаутом, навсегда остаётся «выполняется» — [`bugs/worker.md`](bugs/worker.md)
 
-Закрытые: [PROV-1], [PROV-2], [API-1], [INF-1], [INF-2], [INF-3] — история целиком в
+Закрытые: [PROV-1], [PROV-2], [PROV-3], [WRK-1], [API-1], [INF-1], [INF-2], [INF-3] — история целиком в
 [`DONE.md`](DONE.md).

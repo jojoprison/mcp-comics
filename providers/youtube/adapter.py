@@ -56,9 +56,7 @@ class YouTubeProvider(YtDlpProvider):
             cookies = self._cookie_file()
             if cookies is None or not cookies.is_file():
                 raise
-        return await super()._extract_info(
-            url, download, outtmpl, **extra_opts
-        )
+        return await super()._extract_info(url, download, outtmpl, **extra_opts)
 
     def _extra_ydl_opts(self) -> dict[str, Any]:
         # Это опции запасного шага, с cookies. Без них — `_ANONYMOUS_OPTS`.
@@ -137,9 +135,7 @@ class YouTubeProvider(YtDlpProvider):
 
         probe = await self.probe(url)
         if not probe.can_download:
-            raise PermissionError(
-                probe.reason_if_denied or "Video unavailable"
-            )
+            raise PermissionError(probe.reason_if_denied or "Video unavailable")
 
         outtmpl = str(Path(dest_dir) / "%(title)s.%(ext)s")
         info = await self._extract_info(url, download=True, outtmpl=outtmpl)

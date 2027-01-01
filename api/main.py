@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from typing import cast
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -75,7 +76,9 @@ async def lifespan(app: FastAPI):
                 default=DefaultBotProperties(parse_mode=ParseMode.HTML),
             )
             bot_task = asyncio.create_task(bot_dp.start_polling(tg_bot))
-            logging.getLogger(__name__).info("Telegram bot started inline with API")
+            logging.getLogger(__name__).info(
+                "Telegram bot started inline with API"
+            )
         except Exception as e:
             logging.getLogger(__name__).warning("Bot startup skipped: %s", e)
 
@@ -99,10 +102,9 @@ app = FastAPI(title="MCP Music Forge", version="0.1.0", lifespan=lifespan)
 async def intercept_mcp_browser_request(request: Request, call_next):
     # Check if accessing /mcp root with a browser (Accept: text/html)
     # to show a helpful page instead of JSON error
-    if (
-        request.url.path.rstrip("/") == "/mcp"
-        and "text/html" in request.headers.get("accept", "")
-    ):
+    if request.url.path.rstrip(
+        "/"
+    ) == "/mcp" and "text/html" in request.headers.get("accept", ""):
         html_content = """
         <!DOCTYPE html>
         <html>
@@ -214,7 +216,7 @@ class JobAdmin(ModelView, model=Job):
         "audio_link": "Аудио",
     }
     column_formatters = {
-        "audio_link": lambda m, a: JobAdmin.format_audio(m, a),
+        "audio_link": lambda m, a: JobAdmin.format_audio(cast(Job, m), str(a)),
     }
 
     @staticmethod
@@ -222,7 +224,7 @@ class JobAdmin(ModelView, model=Job):
         if model.status != "succeeded":
             return Markup("-")
         url = f"/jobs/{model.id}/download"
-        
+
         # JavaScript for exclusive playback (pause others when one starts)
         # We use a flag on window to ensure we only attach the listener once.
         script = """
@@ -240,13 +242,14 @@ class JobAdmin(ModelView, model=Job):
             }
         </script>
         """
-        
+
         html = (
-            f'{script}'
+            f"{script}"
             f'<audio controls src="{url}" preload="none" style="height: 30px; width: 200px; vertical-align: middle;"></audio> '
             f'<a href="{url}" download style="margin-left: 10px; text-decoration: none;">📥</a>'
         )
-        return Markup(html)
+        # id джобы генерируем сами, чужого текста в разметке нет.
+        return Markup(html)  # noqa: S704
 
 
 _admin = Admin(app=app, engine=get_engine(), title="Музыкальная Кузница")
@@ -288,23 +291,38 @@ async def download_job_artifact(job_id: str):
 
     # Find first file
     # Prioritize audio files
-    audio_extensions = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus"}
-    files = [f for f in final_dir.iterdir() if f.is_file() and not f.name.startswith(".")]
-    
+    audio_extensions = {
+        ".mp3",
+        ".wav",
+        ".flac",
+        ".m4a",
+        ".aac",
+        ".ogg",
+        ".opus",
+    }
+    files = [
+        f
+        for f in final_dir.iterdir()
+        if f.is_file() and not f.name.startswith(".")
+    ]
+
     audio_files = [f for f in files if f.suffix.lower() in audio_extensions]
-    
+
     if audio_files:
         file_to_serve = audio_files[0]
     else:
         # Fallback: try to find anything that is NOT an image or json
         other_files = [
-            f for f in files 
-            if f.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp", ".json"}
+            f
+            for f in files
+            if f.suffix.lower()
+            not in {".jpg", ".jpeg", ".png", ".webp", ".json"}
         ]
         if other_files:
             file_to_serve = other_files[0]
         elif files:
-             # Last resort: serve whatever is there (e.g. just an image if download failed partially)
+            # Last resort: serve whatever is there (e.g. just an image
+            # if download failed partially)
             file_to_serve = files[0]
         else:
             raise HTTPException(status_code=404, detail="No artifacts found")

@@ -86,6 +86,10 @@ line-length = 80
 select = ["E", "F", "W", "B", "I", "UP", "N", "S", "C90"]
 ignore = ["S101", "S106", "S603", "S607", "S104"]
 
+# HTML страницы /mcp и плеера админки живёт строками, переносить его незачем.
+[tool.ruff.lint.per-file-ignores]
+"api/main.py" = ["E501"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["mcp_music_forge", "core", "providers", "storage", "transcoder", "workers", "api"]
 
@@ -116,6 +120,9 @@ warn_unused_configs = true
 no_implicit_optional = true
 plugins = []
 disable_error_code = ["call-arg"]
+# api/main.py и bot/main.py без __init__.py иначе считаются одним модулем.
+explicit_package_bases = true
+exclude = ["^tests/"]
 
 [tool.pytest.ini_options]
 minversion = "8.0"

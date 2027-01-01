@@ -96,9 +96,7 @@ def test_bot_check_is_retried_but_real_auth_is_not() -> None:
     bot_check = classify_ytdlp_error(
         Exception("Sign in to confirm you’re not a bot")
     )
-    age_gate = classify_ytdlp_error(
-        Exception("Sign in to confirm your age")
-    )
+    age_gate = classify_ytdlp_error(Exception("Sign in to confirm your age"))
 
     assert bot_check.retryable is True
     assert age_gate.retryable is False

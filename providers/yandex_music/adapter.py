@@ -328,9 +328,7 @@ class YandexMusicProvider(ProviderPort):
         return await self._in_thread(_fetch_sync, track_id)
 
     async def search(self, query: str) -> list[dict[str, Any]]:
-        found: list[dict[str, Any]] = await self._in_thread(
-            _search_sync, query
-        )
+        found: list[dict[str, Any]] = await self._in_thread(_search_sync, query)
         return found
 
     async def _direct_link(self, info: Any) -> str:

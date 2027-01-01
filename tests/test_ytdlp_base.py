@@ -121,12 +121,16 @@ def test_downloaded_path_falls_back_to_title(tmp_path: Path) -> None:
 
 def test_downloaded_path_uses_provider_fallback_ext(tmp_path: Path) -> None:
     info = {"title": "Track"}
-    assert YouTubeProvider()._downloaded_path(info, str(tmp_path)).endswith(
-        "Track.webm"
+    assert (
+        YouTubeProvider()
+        ._downloaded_path(info, str(tmp_path))
+        .endswith("Track.webm")
     )
-    assert SoundCloudYtDlpProvider()._downloaded_path(
-        info, str(tmp_path)
-    ).endswith("Track.mp3")
+    assert (
+        SoundCloudYtDlpProvider()
+        ._downloaded_path(info, str(tmp_path))
+        .endswith("Track.mp3")
+    )
 
 
 @pytest.mark.asyncio

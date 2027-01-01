@@ -18,7 +18,6 @@ def all_providers() -> list[ProviderPort]:
     ]
 
 
-
 def detect_provider(
     url: str, providers: Iterable[ProviderPort] | None = None
 ) -> ProviderPort | None:

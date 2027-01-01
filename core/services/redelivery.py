@@ -5,6 +5,8 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
+from sqlmodel import col
+
 from core.domain.delivery import Delivery
 from core.domain.job import Job, JobStatus
 from core.infra.db import session_scope
@@ -68,12 +70,12 @@ def pending_job_ids() -> list[str]:
     """
     with session_scope() as s:
         rows = (
-            s.query(Delivery.job_id)
+            s.query(col(Delivery.job_id))
             .join(Job, Job.id == Delivery.job_id)
             .filter(
-                Delivery.delivered_at.is_(None),
-                Delivery.attempts < MAX_ATTEMPTS,
-                Job.status == JobStatus.failed.value,
+                col(Delivery.delivered_at).is_(None),
+                col(Delivery.attempts) < MAX_ATTEMPTS,
+                col(Job.status) == JobStatus.failed.value,
             )
             .distinct()
             .all()
@@ -167,9 +169,7 @@ async def _send_to_waiters(
             )
         except Exception as exc:  # noqa: BLE001
             # Один заблокировал бота — остальные всё равно получат файл.
-            _log.warning(
-                "redelivery: send to chat %s failed: %s", chat_id, exc
-            )
+            _log.warning("redelivery: send to chat %s failed: %s", chat_id, exc)
             _mark_error(delivery_id, str(exc))
             continue
 
@@ -184,9 +184,9 @@ def _waiters_of(job_id: str) -> list[tuple[str, int, int | None]]:
         rows = (
             s.query(Delivery)
             .filter(
-                Delivery.job_id == job_id,
-                Delivery.delivered_at.is_(None),
-                Delivery.attempts < MAX_ATTEMPTS,
+                col(Delivery.job_id) == job_id,
+                col(Delivery.delivered_at).is_(None),
+                col(Delivery.attempts) < MAX_ATTEMPTS,
             )
             .all()
         )
@@ -207,7 +207,8 @@ def _bump_attempts(job_id: str, reason: str) -> None:
         rows = (
             s.query(Delivery)
             .filter(
-                Delivery.job_id == job_id, Delivery.delivered_at.is_(None)
+                col(Delivery.job_id) == job_id,
+                col(Delivery.delivered_at).is_(None),
             )
             .all()
         )

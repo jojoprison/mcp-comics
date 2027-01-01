@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # YouTube регулярно ломает старые yt-dlp. Остальное обновляем руками: мажоры
+  # уже роняли прод.
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    allow:
+      - dependency-name: "yt-dlp"
+    versioning-strategy: "lockfile-only"
+    commit-message:
+      prefix: "chore"

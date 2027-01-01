@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from core.errors import MediaUnavailableError
 from core.ports.provider_port import ProbeResult
 from core.settings import get_settings
 from providers.ytdlp_base import YtDlpProvider
@@ -40,6 +41,14 @@ class SoundCloudYtDlpProvider(YtDlpProvider):
 
     async def probe(self, url: str) -> ProbeResult:
         info = await self._extract_info(url, download=False)
+        # Трек по подписке SoundCloud отдаёт 30-секундным отрывком и выдаёт
+        # его за обычный формат: без проверки пользователь получил бы огрызок.
+        if "preview" in str(info.get("format_id")):
+            raise MediaUnavailableError(
+                "SoundCloud отдаёт этот трек без подписки только отрывком на "
+                "30 секунд. Пришли ссылку на него из Spotify, Apple Music или "
+                "Яндекс.Музыки."
+            )
         # Качаем только то, что автор сам пометил доступным — этого требует ToU.
         downloadable = bool(
             info.get("downloadable") or info.get("download_url")

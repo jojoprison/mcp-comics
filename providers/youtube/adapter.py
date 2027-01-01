@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from core.errors import AuthRequiredError, BotCheckError
 from core.ports.provider_port import ProbeResult
 from core.settings import get_settings
 from providers.ytdlp_base import YtDlpProvider
@@ -15,6 +16,20 @@ _YOUTUBE_HOSTS = (
 )
 
 
+# 🛑 Без PO-токена намеренно. Замер 2027-01-01 с сервера, одни и те же ролики:
+# с токеном bgutil 2.0.2 — 403 на файле в 4 случаях из 4, без него — 0 из 8.
+# Часть его токенов негодная: Brainicism/bgutil-ytdlp-pot-provider#285.
+_ANONYMOUS_OPTS: dict[str, Any] = {
+    "cookiefile": None,
+    "extractor_args": {
+        "youtube": {
+            "player_client": ["visionos", "tv_simply"],
+            "fetch_pot": ["never"],
+        }
+    },
+}
+
+
 class YouTubeProvider(YtDlpProvider):
     name = "youtube"
     hosts = _YOUTUBE_HOSTS
@@ -23,7 +38,31 @@ class YouTubeProvider(YtDlpProvider):
     def _cookie_file(self) -> Path | None:
         return get_settings().youtube_cookie_file
 
+    async def _extract_info(
+        self,
+        url: str,
+        download: bool,
+        outtmpl: str | None = None,
+        **extra_opts: Any,
+    ) -> dict[str, Any]:
+        # Cookies — запасной шаг: они умирают примерно раз в месяц и рискуют
+        # аккаунтом, а без входа YouTube чаще всего отдаёт и так. Обычный 403
+        # сюда не попадает: его лечит повтор, а не вход.
+        try:
+            return await super()._extract_info(
+                url, download, outtmpl, **{**_ANONYMOUS_OPTS, **extra_opts}
+            )
+        except (AuthRequiredError, BotCheckError):
+            cookies = self._cookie_file()
+            if cookies is None or not cookies.is_file():
+                raise
+        return await super()._extract_info(
+            url, download, outtmpl, **extra_opts
+        )
+
     def _extra_ydl_opts(self) -> dict[str, Any]:
+        # Это опции запасного шага, с cookies. Без них — `_ANONYMOUS_OPTS`.
+        #
         # tv_simply первым, и это не косметика: на видео, требующих входа,
         # клиенты web/mweb/ios/tv получают «подтвердите, что вы не бот», а
         # android отдаёт форматы без URL (SABR-only). Замер 28.08 на трёх

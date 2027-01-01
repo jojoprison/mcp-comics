@@ -15,22 +15,27 @@ docker compose -f docker-compose.prod.yml up -d --build api worker pot-provider
 - Образ ставит библиотеки строго из `uv.lock`. Обновить библиотеку — `uv lock --upgrade-package <имя>`,
   тесты, пересборка. Проверять выкладку **новой** ссылкой через `/download`: для уже знакомой ссылки
   бот берёт готовую запись из базы и поломку создания не покажет.
-- `pot-provider` — sidecar `bgutil`, выдаёт YouTube proof-of-origin токены на `127.0.0.1:4416`;
-  без него YouTube отвечает 403 на медиапоток с датацентрового адреса.
+- `pot-provider` — sidecar `bgutil`, выдаёт YouTube proof-of-origin токены на `127.0.0.1:4416`.
+  Нужен только запасному шагу с cookies.
 - `network_mode: host`; нужен host-redis на `127.0.0.1:6379` (контейнер `mf-redis` в host-сети: `docker run -d --name mf-redis --network host --restart unless-stopped redis:7-alpine`).
 - БД — sqlite `./data/db.sqlite3`; env — `.env.prod`. Публичного домена нет (внутренний/MCP).
 - 🛑 API слушает **только loopback** (`API_HOST=127.0.0.1`): у `/admin` нет пароля, а `POST /download`
   без токена. Снаружи — через туннель: `ssh -N -L 8033:127.0.0.1:8033 coco`, дальше `localhost:8033`.
 
-## YouTube: что держит загрузки живыми
-Три вещи одновременно, снятие любой ломает всё: **cookies** (путь в `YOUTUBE_COOKIE_FILE`,
-на проде `data/secret/youtube_cookies.txt` — gitignored, `chmod 600`) + **PO-token** от `pot-provider` + **EJS-солвер** challenge'ей.
-- 🛑 Cookies выгружать из **простаивающего** профиля Chrome. Выгрузка из активного протухает в тот же
-  день: браузер ротирует сессию и аннулирует копию. Признак протухания видно только в **предупреждении**
+## YouTube: сначала без входа, cookies — запасной шаг
+Первая попытка идёт без cookies и **без PO-token**, клиентами `visionos` и `tv_simply`. Cookies
+(`YOUTUBE_COOKIE_FILE`, на проде `data/secret/youtube_cookies.txt`, `chmod 600`) включаются, только когда
+YouTube просит войти. EJS-солвер challenge'ей нужен в обоих случаях.
+- 🛑 PO-token без входа не возвращать: токены `bgutil` 2.0.2 дают 403 на файле. Замер 2027-01-01 на одних
+  роликах: с токеном 0 из 4, без него 8 из 8 (`Brainicism/bgutil-ytdlp-pot-provider#285`).
+- Отказ «подтвердите, что вы не бот» ставится на адрес сервера и **может сняться сам**: 2027-01-01 было
+  0 из 18, а меньше чем через час ролики пошли. Перед поиском обходов проверь обычную загрузку ещё раз.
+- 🛑 Проверять малоизвестными роликами и скачиванием файла: `dQw4w9WgXcQ` открывается и с закрытых адресов.
+- 🛑 Cookies выгружать из **простаивающего** профиля. Признак протухания — только **предупреждение**
   yt-dlp (`cookies are no longer valid`), в тексте ошибки его нет.
-- 🛑 `player_client` — `["tv_simply", "default"]`, `default` удалять нельзя: `tv_simply` не поддерживает
-  cookies и молча пропускается, оставшись один — «Requested format is not available».
-- Полный разбор трёх разных отказов YouTube (403 / бот-челлендж / протухшие куки) — `docs/research/`.
+- 🛑 Для запасного шага `player_client` — `["tv_simply", "default"]`, `default` удалять нельзя: `tv_simply`
+  не поддерживает cookies и молча пропускается.
+- Разбор прежних отказов и замеры — `docs/research/`.
 
 ## Яндекс.Музыка: прокси не нужен, нужен токен
 `api.music.yandex.net` отвечает **451** зарубежным адресам только на запросы **без токена**. С токеном

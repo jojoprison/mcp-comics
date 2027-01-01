@@ -45,9 +45,7 @@ def _canonical(url: str) -> str:
 
 def _fingerprint(url: str, opts: EnqueueOptions) -> str:
     h = hashlib.sha256()
-    key = json.dumps(
-        {"url": _canonical(url), "opts": opts.model_dump()}, sort_keys=True
-    )
+    key = json.dumps({"url": url, "opts": opts.model_dump()}, sort_keys=True)
     h.update(key.encode("utf-8"))
     return h.hexdigest()
 
@@ -65,6 +63,9 @@ async def enqueue_download(
     provider = detect_provider(url)
     if not provider:
         raise ValueError("No provider can handle this URL")
+    # 🛑 Качаем тот же адрес, по которому узнаём повтор. Иначе ссылка с
+    # хитрым хвостом подложила бы чужой файл всем, кто пришлёт обычную.
+    url = _canonical(url)
 
     fp = _fingerprint(url, options)
 

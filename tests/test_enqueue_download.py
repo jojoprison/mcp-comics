@@ -71,3 +71,9 @@ async def test_share_marks_do_not_make_a_new_job() -> None:
     assert base != await job_of("https://www.youtube.com/watch?v=abd")
     album = "https://music.apple.com/us/album/x/1?i="
     assert await job_of(album + "2") != await job_of(album + "3")
+
+
+async def test_downloaded_address_is_the_one_used_to_find_repeats() -> None:
+    plain = "https://www.youtube.com/watch?v=abc"
+    job_id = (await tool.enqueue_download(plain + "&si=x;v=other#v=o")).job_id
+    assert _get(job_id).url == plain

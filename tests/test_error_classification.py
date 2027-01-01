@@ -266,3 +266,41 @@ async def test_tou_refusal_still_fails_without_retry(
     assert provider.calls == 1
     assert status == JobStatus.failed.value
     assert error == "Track not allowed"
+
+
+def test_rate_limit_is_not_a_deleted_video() -> None:
+    err = classify_ytdlp_error(
+        Exception(
+            "Video unavailable. This content isn't available, try again "
+            "later. The current session has been rate-limited by YouTube"
+        )
+    )
+    assert err.retryable is True
+
+
+@pytest.mark.parametrize(
+    ("error", "attempts"),
+    [
+        (MediaUnavailableError("удалено"), 8),
+        (PermissionError("нельзя"), 8),
+        (TemporaryProviderError("позже"), 0),
+        (AuthRequiredError("вход"), 0),
+    ],
+)
+async def test_hopeless_link_is_not_retried_every_hour(
+    error: Exception,
+    attempts: int,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from core.domain.delivery import Delivery
+
+    job_id = f"hopeless-{type(error).__name__}"
+    create_db_and_tables()
+    with session_scope() as s:
+        s.add(Delivery(job_id=job_id, chat_id=1))
+    await _run_job_with(_FailingProvider(error), monkeypatch, tmp_path, job_id)
+    with session_scope() as s:
+        row = s.query(Delivery).filter_by(job_id=job_id).one()
+        assert row.attempts == attempts
+        s.delete(row)

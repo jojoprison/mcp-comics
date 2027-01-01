@@ -68,7 +68,7 @@ curl -s http://localhost:8033/jobs/<job_id> | jq
 - **`probe_url`**: детектирование провайдера и проверка доступности.
 - **`enqueue_download`**: создание задания и постановка в очередь.
 - **`get_job_status`**: статус, артефакты, ссылки на файлы как MCP resources.
-- Resources: `forge://jobs/<job_id>/{original|final}/<filename>` (байты файла).
+- Resources: `music-forge://jobs/<job_id>/{original|final}/<filename>` (байты файла).
 
 ## Обзор проекта
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,9 +12,6 @@ class AppSettings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
 
-    app_env: str = Field(default="dev", alias="APP_ENV")
-    tz: str = Field(default="UTC", alias="TZ")
-
     redis_url: str = Field(
         default="redis://localhost:6379/0", alias="REDIS_URL"
     )
@@ -22,9 +19,9 @@ class AppSettings(BaseSettings):
     storage_dir: Path = Field(default=Path("data"), alias="STORAGE_DIR")
 
     # Сколько дней держать каталог джобы. 0 и меньше — не чистить вовсе.
-    # 30 выбрано как «повторная ссылка в пределах месяца отдаётся с диска»:
-    # дальше дешевле скачать заново, чем хранить.
-    jobs_retention_days: int = Field(default=30, alias="JOBS_RETENTION_DAYS")
+    # Это кэш: вычищенную ссылку бот скачает заново. Диск на сервере общий с
+    # другими проектами, поэтому срок короткий.
+    jobs_retention_days: int = Field(default=7, alias="JOBS_RETENTION_DAYS")
 
     database_url: str = Field(
         default="sqlite:///data/db.sqlite3", alias="DATABASE_URL"
@@ -68,17 +65,6 @@ class AppSettings(BaseSettings):
 
     ffmpeg_bin: str = Field(default="ffmpeg", alias="FFMPEG_BIN")
 
-    api_host: str = Field(default="0.0.0.0", alias="API_HOST")
-    api_port: int = Field(default=8033, alias="API_PORT")
-
-    # OTEL
-    otel_endpoint: str | None = Field(
-        default=None, alias="OTEL_EXPORTER_OTLP_ENDPOINT"
-    )
-    otel_service_name: str = Field(
-        default="mcp-music-forge", alias="OTEL_SERVICE_NAME"
-    )
-
     # Telegram Bot
     telegram_bot_token: str | None = Field(
         default=None, alias="TELEGRAM_BOT_TOKEN"
@@ -93,16 +79,6 @@ class AppSettings(BaseSettings):
         # Пустая строка в .env иначе роняет разбор настроек, а с ним api и
         # воркер.
         return None if value == "" else value
-
-    # Internal API base URL (bot → api). Default for merged process;
-    # override in docker-compose
-    api_base_url: str = Field(
-        default="http://localhost:8033", alias="API_BASE_URL"
-    )
-
-
-class RuntimeContext(BaseModel):
-    settings: AppSettings
 
 
 @lru_cache

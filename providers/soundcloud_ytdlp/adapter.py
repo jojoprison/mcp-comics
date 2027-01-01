@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from core.errors import MediaUnavailableError
-from core.ports.provider_port import ProbeResult
+from core.ports.provider_port import ProbeResult, host_matches
 from core.settings import get_settings
 from providers.ytdlp_base import YtDlpProvider
 
@@ -23,11 +23,28 @@ class SoundCloudYtDlpProvider(YtDlpProvider):
     def _cookie_file(self) -> Path | None:
         return get_settings().soundcloud_cookie_file
 
+    async def _extract_info(
+        self,
+        url: str,
+        download: bool,
+        outtmpl: str | None = None,
+        **extra_opts: Any,
+    ) -> dict[str, Any]:
+        # 🛑 Общий экстрактор идёт по любому адресу, а ссылка на плеер
+        # (w.soundcloud.com/player/?url=…) несёт чужой адрес внутри. Он нужен
+        # только коротким ссылкам: их перенаправляет сам SoundCloud.
+        if not host_matches(url, ("on.soundcloud.com",)):
+            extra_opts["allowed_extractors"] = ["soundcloud.*"]
+        return await super()._extract_info(url, download, outtmpl, **extra_opts)
+
     async def search(self, query: str) -> list[dict[str, Any]]:
         # extract_flat: длительность есть уже в выдаче, а полный разбор
         # каждого трека падал бы целиком на одном закрытом.
         info = await self._extract_info(
-            f"scsearch10:{query}", download=False, extract_flat=True
+            f"scsearch10:{query}",
+            download=False,
+            extract_flat=True,
+            playlist_items=None,
         )
         return [
             {
@@ -41,6 +58,7 @@ class SoundCloudYtDlpProvider(YtDlpProvider):
 
     async def probe(self, url: str) -> ProbeResult:
         info = await self._extract_info(url, download=False)
+        self._require_single_track(info)
         # Трек по подписке SoundCloud отдаёт 30-секундным отрывком и выдаёт
         # его за обычный формат: без проверки пользователь получил бы огрызок.
         if "preview" in str(info.get("format_id")):
@@ -90,7 +108,7 @@ class SoundCloudYtDlpProvider(YtDlpProvider):
                 probe.reason_if_denied or "Track not allowed for download"
             )
 
-        outtmpl = str(Path(dest_dir) / "%(title)s.%(ext)s")
+        outtmpl = str(Path(dest_dir) / "%(title).180B.%(ext)s")
         info = await self._extract_info(url, download=True, outtmpl=outtmpl)
 
         return self._downloaded_path(info, dest_dir), probe

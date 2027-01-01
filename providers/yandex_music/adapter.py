@@ -16,7 +16,12 @@ from core.errors import (
     ProviderError,
     TemporaryProviderError,
 )
-from core.ports.provider_port import ProbeResult, ProviderPort
+from core.ports.provider_port import (
+    ProbeResult,
+    ProviderPort,
+    host_matches,
+    reject_too_long,
+)
 from core.settings import get_settings
 
 _log = logging.getLogger(__name__)
@@ -234,9 +239,10 @@ def _safe_filename(probe: ProbeResult, codec: str | None) -> str:
     # сравнивает расширение с запрошенным форматом и при совпадении
     # ПРОПУСКАЕТ перекодирование. Назвав aac-файл мп3-шкой, мы отдали бы
     # человеку битый mp3 (_produce_final в download_orchestrator).
-    # 120 символов, а не 255: имена кириллические, в UTF-8 это два байта на
-    # символ, а лимит файловой системы считается в байтах.
-    return f"{stem[:120] or 'track'}.{codec or 'mp3'}"
+    # Лимит файловой системы — 255 байт, а не символов: кириллица занимает
+    # два байта на символ, иероглиф три.
+    stem = stem.encode()[:180].decode(errors="ignore")
+    return f"{stem or 'track'}.{codec or 'mp3'}"
 
 
 def _file_duration_seconds(path: Path) -> float | None:
@@ -338,7 +344,7 @@ class YandexMusicProvider(ProviderPort):
     hosts = _YANDEX_HOSTS
 
     def can_handle(self, url: str) -> bool:
-        return any(h in url for h in self.hosts)
+        return host_matches(url, self.hosts)
 
     async def _in_thread(self, func: Callable[..., Any], *args: Any) -> Any:
         """Единственное место, где синхронная библиотека уходит в поток."""
@@ -402,6 +408,7 @@ class YandexMusicProvider(ProviderPort):
                 probe.reason_if_denied or "Трек доступен только по подписке",
                 technical=f"download-info variants: {infos!r}",
             )
+        reject_too_long(probe.duration)
 
         # 🛑 Прямую ссылку берём последним шагом: она живёт около минуты,
         # запрошенная на этапе probe протухла бы ещё до начала скачивания

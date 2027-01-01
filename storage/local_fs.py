@@ -26,3 +26,22 @@ class LocalStorage(StoragePort):
         if not d.exists():
             return []
         return [p for p in d.rglob("*") if p.is_file()]
+
+
+_AUDIO_EXTENSIONS = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus"}
+
+
+def final_audio(job_id: str) -> Path | None:
+    """Готовый файл джобы; None — его ещё нет или он уже вычищен."""
+    final_dir = get_settings().storage_dir / "jobs" / job_id / "final"
+    if not final_dir.is_dir():
+        return None
+    return next(
+        (
+            f
+            for f in sorted(final_dir.iterdir())
+            if f.suffix.lower() in _AUDIO_EXTENSIONS
+            and not f.name.startswith(".")
+        ),
+        None,
+    )

@@ -15,6 +15,7 @@ from core.errors import (
 )
 from core.infra.db import session_scope
 from core.settings import get_settings
+from providers.youtube.adapter import YouTubeProvider
 
 _log = logging.getLogger(__name__)
 
@@ -22,7 +23,7 @@ _QUIET_SECONDS = 24 * 3600
 _SEND_TIMEOUT = 10
 
 
-def _is_our_problem(exc: Exception) -> bool:
+def is_our_problem(exc: Exception) -> bool:
     """Удалённый или закрытый трек, ссылка не на трек — не поломка."""
     if isinstance(exc, TrackAuthRequiredError):
         return False
@@ -39,7 +40,7 @@ async def alert_owner(job_id: str, exc: Exception) -> None:
     """
     settings = get_settings()
     chat_id, token = settings.owner_chat_id, settings.telegram_bot_token
-    if not chat_id or not token or not _is_our_problem(exc):
+    if not chat_id or not token or not is_our_problem(exc):
         return
 
     try:
@@ -70,6 +71,25 @@ async def alert_owner(job_id: str, exc: Exception) -> None:
         mark.touch()
     except Exception as err:  # noqa: BLE001
         _log.warning("owner alert failed: %s", type(err).__name__)
+
+
+async def warn_youtube_login() -> None:
+    """Раз в неделю проверяет запасной вход, пока он ещё не понадобился."""
+    settings = get_settings()
+    chat_id, token = settings.owner_chat_id, settings.telegram_bot_token
+    if not chat_id or not token:
+        return
+    problem = await YouTubeProvider().login_problem()
+    if problem is None:
+        _log.info("youtube login is fine")
+        return
+    await _send(
+        token,
+        chat_id,
+        "⚠️ Запасной вход на YouTube не сработал. Сейчас бот может качать и "
+        "без него, но войти заново лучше заранее.\n\n"
+        f"Ответ YouTube: {problem[:300]}",
+    )
 
 
 async def _send(token: str, chat_id: int, text: str) -> None:

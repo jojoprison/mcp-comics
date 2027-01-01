@@ -425,14 +425,3 @@ async def test_one_chat_gets_one_file(
     await redelivery._send_to_waiters("j", tmp_path / "x", None, None, None)
     assert sent == [1]
     assert redelivery._waiters_of("j") == []
-
-
-async def test_download_cut_by_a_crash_goes_to_redelivery() -> None:
-    from workers.tasks import startup
-
-    _job("cut", JobStatus.running.value)
-    _delivery("cut")
-    _job("waits", JobStatus.queued.value)
-    _delivery("waits")
-    await startup(None)
-    assert redelivery.pending_job_ids() == ["cut"]

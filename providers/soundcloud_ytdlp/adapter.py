@@ -25,8 +25,9 @@ class SoundCloudYtDlpProvider(YtDlpProvider):
     async def search(self, query: str) -> list[dict[str, Any]]:
         # extract_flat: длительность есть уже в выдаче, а полный разбор
         # каждого трека падал бы целиком на одном закрытом.
-        opts = {**self._build_opts(None), "extract_flat": True}
-        info = await self._run_ytdlp(f"scsearch10:{query}", False, opts)
+        info = await self._extract_info(
+            f"scsearch10:{query}", download=False, extract_flat=True
+        )
         return [
             {
                 "url": e.get("webpage_url") or e["url"],

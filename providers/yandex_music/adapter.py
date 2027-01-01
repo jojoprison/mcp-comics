@@ -87,7 +87,8 @@ def classify_yandex_error(exc: Exception) -> ProviderError:
     if "legal reasons" in text or text.startswith("451"):
         return MediaUnavailableError(
             "API Яндекс.Музыки закрыт для зарубежных адресов (451). Повтор "
-            "не поможет — нужен российский прокси в YANDEX_MUSIC_API_PROXY.",
+            "не поможет: проверьте YANDEX_MUSIC_TOKEN (без токена 451 приходит "
+            "всегда), затем прокси в YANDEX_MUSIC_API_PROXY.",
             technical=_redact(str(exc)),
         )
 
@@ -302,9 +303,10 @@ class YandexMusicProvider(ProviderPort):
     «Failed to parse JSON» → TypeError), поэтому общую обвязку
     `providers/ytdlp_base.py` здесь не наследуем — от неё нечего брать.
 
-    🛑 Два канала намеренно разведены: API ходит через российский прокси
-    (api.music.yandex.net отдаёт 451 из Сингапура, где живёт прод, и из
-    Таиланда; с российских адресов — 200), а сам файл качается напрямую.
+    🛑 451 из-за рубежа API отдаёт только запросам без токена. С токеном
+    аккаунта с Плюсом он отвечает 200 прямо из Сингапура (замер 2027-01-01),
+    поэтому прокси не обязателен. Если он задан, через него идёт только API,
+    сам файл качается напрямую.
     """
 
     name = "yandex_music"

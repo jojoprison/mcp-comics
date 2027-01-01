@@ -5,7 +5,7 @@
 
 ## Основные компоненты
 
-- **`mcp_music_forge/`** — MCP-сервер (FastMCP):
+- **`mcp_music_forge/`** — MCP-сервер (`MCPServer` из `mcp` 2.x):
     - `mcp_app.py` — инициализация, lifespan (логирование, БД), регистрация tools/resources.
     - `tools/` — инструменты:
         - `probe_url.py` — определение провайдера и проверка права на скачивание.
@@ -15,31 +15,40 @@
 
 - **`api/`** — FastAPI-приложение:
     - `main.py` — эндпоинты `/download`, `/jobs/{id}`, `/health`, админка SQLAdmin (`/admin`), монтаж MCP HTTP `/mcp`.
+      Здесь же запускается опрос Telegram: отдельного процесса у бота нет.
+
+- **`bot/`** — Telegram-бот: разбор ссылки, пределы на чат, отправка файла.
 
 - **`core/`** — домен и инфраструктура:
-    - `domain/job.py` — модели `Job`, `DownloadOptions`, DTO для статусов и артефактов.
+    - `domain/` — модели `Job`, `DownloadOptions` и `Delivery` (кому отдать файл).
     - `infra/db.py` — SQLModel/SQLAlchemy engine, `session_scope()`, создание таблиц.
     - `logging.py` — настройка логов.
     - `ports/` — `ProviderPort`, `StoragePort`.
     - `errors.py` — доменные отказы площадок: `AuthRequiredError`,
-      `MediaUnavailableError`, `TemporaryProviderError`. Несут текст для
+      `MediaUnavailableError`, `TemporaryProviderError`, `BotCheckError`. Несут текст для
       пользователя и признак `retryable`, по которому оркестратор решает,
       повторять ли попытку.
     - `services/`:
         - `provider_registry.py` — регистрация/детект провайдеров.
         - `download_orchestrator.py` — оркестровка: скачивание, транскод, теги, статусы.
         - `queue.py` — постановка задач в ARQ/Redis.
+        - `redelivery.py` — досыл файлов, `retention.py` — чистка старых, `owner_alert.py` — сообщение
+          владельцу о поломке и еженедельная проверка входа на YouTube.
 
 - **`providers/`** — адаптеры источников:
     - `ytdlp_base.py` — общая обвязка yt-dlp: сборка опций, запуск в потоке,
       разбор пути к скачанному файлу, матчинг хостов и перевод ошибок площадки
       в доменные (`classify_ytdlp_error`). Адаптеры держат только своё.
-    - `soundcloud_ytdlp/adapter.py` — SoundCloud, принудительная проверка ToU (`downloadable`/
-      `download_url`), cookies через `SOUNDCLOUD_COOKIE_FILE`.
+    - `soundcloud_ytdlp/adapter.py` — SoundCloud, cookies через `SOUNDCLOUD_COOKIE_FILE`; отказ вместо
+      30-секундного отрывка. Разрешение автора на скачивание проверяется при `ALLOW_STREAM_DOWNLOADS=false`.
     - `youtube/adapter.py` — YouTube: сначала без входа и без PO-token
-      (клиенты `visionos`, `tv_simply`), а если площадка просит войти — с cookies
-      из `YOUTUBE_COOKIE_FILE` и токенами от sidecar `bgutil`. Решатель
-      JS-челленджей через deno.
+      (клиенты `visionos`, `tv_simply`), а если площадка просит войти или отвечает 403
+      на файле — с cookies из `YOUTUBE_COOKIE_FILE` и токенами от sidecar `bgutil`. Решатель
+      JS-челленджей через deno. Один запрос на трек: эфир, плейлист и длина проверяются перед загрузкой.
+    - `yandex_music/adapter.py` — Яндекс.Музыка через библиотеку `yandex-music`.
+    - `catalog_link/adapter.py` — Spotify и Apple Music: звук там защищён, поэтому по ссылке читаются название,
+      исполнитель и длительность, а запись ищется в Яндекс.Музыке, затем в SoundCloud. Нет уверенного совпадения —
+      отказ. Из 20 треков чарта Apple нашлось 16 (замер 2027-01-01).
 
 - **`storage/`** — хранилища артефактов:
     - `local_fs.py` — локальная ФС с layout: `data/jobs/<job_id>/{original,final}`.
@@ -121,7 +130,6 @@
 
 ## Подводные камни
 
-- **ToU провайдеров**: SoundCloud — скачиваем только если uploader разрешил.
 - **ffmpeg**: ошибки входных данных; в тестах используется monkeypatch.
 - **Типизация SQLModel/SQLAlchemy**: местами нужны обходные решения (JSON поле, select/filter_by).
 - **`create_all` видит только импортированные модели**: `SQLModel.metadata` наполняется
@@ -135,7 +143,7 @@
 Добавление нового провайдера:
 
 1. Создать `providers/<name>/adapter.py`, реализующий `ProviderPort`.
-2. Добавить фабрику в `core/services/provider_registry.py`.
+2. Добавить его в `all_providers()` в `core/services/provider_registry.py`. Хост проверять через `host_matches`.
 3. Учесть ToU и особенности API/антибот защит.
 
 ## Структура данных и ресурсы
@@ -144,8 +152,3 @@
     - `original/` — исходники провайдера;
     - `final/` — итоговый формат (mp3/flac/aac/opus);
 - MCP ресурсы: `music-forge://jobs/<job_id>/{original|final}/<filename>` возвращают bytes.
-
-## Будущее
-
-- S3-хранилище, другие провайдеры (YouTube, Yandex Music, Spotify)
-- UI (web) поверх API, очереди заданий, управление профилями качества

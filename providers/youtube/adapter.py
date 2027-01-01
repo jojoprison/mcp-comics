@@ -53,9 +53,14 @@ def _take_login() -> bool:
 
 def _login_can_help(exc: ProviderError) -> bool:
     """Чужой приватный ролик не откроется и со входом, а возраст — да."""
+    text = exc.technical.lower()
+    if isinstance(exc, TrackAuthRequiredError):
+        return "confirm your age" in text
+    # 403 на файле: так YouTube тоже закрывает помеченный адрес. Замер
+    # 2027-01-01: повтор без входа получил 403 снова, со входом файл отдан.
     return (
-        not isinstance(exc, TrackAuthRequiredError)
-        or "confirm your age" in exc.technical.lower()
+        isinstance(exc, AuthRequiredError | BotCheckError)
+        or "http error 403" in text
     )
 
 
@@ -75,13 +80,12 @@ class YouTubeProvider(YtDlpProvider):
         **extra_opts: Any,
     ) -> dict[str, Any]:
         # Cookies — запасной шаг: они умирают примерно раз в месяц и рискуют
-        # аккаунтом, а без входа YouTube чаще всего отдаёт и так. Обычный 403
-        # сюда не попадает: его лечит повтор, а не вход.
+        # аккаунтом, а без входа YouTube чаще всего отдаёт и так.
         try:
             return await super()._extract_info(
                 url, download, outtmpl, **{**_ANONYMOUS_OPTS, **extra_opts}
             )
-        except (AuthRequiredError, BotCheckError) as exc:
+        except ProviderError as exc:
             cookies = self._cookie_file()
             if (
                 cookies is None

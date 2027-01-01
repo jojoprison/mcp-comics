@@ -37,10 +37,10 @@
       в доменные (`classify_ytdlp_error`). Адаптеры держат только своё.
     - `soundcloud_ytdlp/adapter.py` — SoundCloud, принудительная проверка ToU (`downloadable`/
       `download_url`), cookies через `SOUNDCLOUD_COOKIE_FILE`.
-    - `youtube/adapter.py` — YouTube: клиент плеера `tv_simply` (остальные
-      упираются в бот-челлендж, `android` отдаёт форматы без URL), решатель
-      JS-челленджей через deno, proof-of-origin токены от sidecar `bgutil`,
-      cookies через `YOUTUBE_COOKIE_FILE`.
+    - `youtube/adapter.py` — YouTube: сначала без входа и без PO-token
+      (клиенты `visionos`, `tv_simply`), а если площадка просит войти — с cookies
+      из `YOUTUBE_COOKIE_FILE` и токенами от sidecar `bgutil`. Решатель
+      JS-челленджей через deno.
 
 - **`storage/`** — хранилища артефактов:
     - `local_fs.py` — локальная ФС с layout: `data/jobs/<job_id>/{original,final}`.

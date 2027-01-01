@@ -210,8 +210,10 @@ def test_playlist_tail_never_expands() -> None:
         (None, True, [False]),
         (BotCheckError("бот"), True, [False, True]),
         (AuthRequiredError("возраст"), True, [False, True]),
-        # Обычный 403 лечит повтор всей загрузки, вход тут ни при чём.
-        (TemporaryProviderError("403"), True, [False]),
+        # Сбой сети лечит повтор всей загрузки, вход тут ни при чём.
+        (TemporaryProviderError("timed out"), True, [False]),
+        # Помеченному адресу YouTube отвечает и так: ролик открыт, файл нет.
+        (TemporaryProviderError("HTTP Error 403"), True, [False, True]),
         (MediaUnavailableError("удалено"), True, [False]),
         (BotCheckError("бот"), False, [False]),
     ],

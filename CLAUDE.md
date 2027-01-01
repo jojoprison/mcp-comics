@@ -1,6 +1,7 @@
 # mcp-music-forge
 
-FastAPI + `arq` worker. YouTube/SoundCloud → mp3 downloader. Telegram-бот **@yt_sc_mp3_downloader_bot** (bot id 8224583085) поллится **ВНУТРИ `api`-процесса** (не отдельный контейнер) — поэтому при миграции легко проглядеть; два инстанса дают 409.
+FastAPI + `arq` worker. YouTube/SoundCloud/Яндекс.Музыка → mp3 downloader; ссылки Spotify и Apple Music
+распознаются, а запись ищется в Яндексе и SoundCloud (`providers/catalog_link`). Telegram-бот **@yt_sc_mp3_downloader_bot** (bot id 8224583085) поллится **ВНУТРИ `api`-процесса** (не отдельный контейнер) — поэтому при миграции легко проглядеть; два инстанса дают 409.
 
 ## Сервер
 Живёт на сервере **`coco`** (Hetzner Singapore, `ssh coco` → 5.223.47.40, root), каталог `/root/mcp-music-forge`. Переехал 2026-05-31 с изъятого THE.Hosting. *(`tg`/`tg-2` — это ДРУГОЙ сервер, ThorGash; не сюда.)*
@@ -33,6 +34,8 @@ docker compose -f docker-compose.prod.yml up -d --build api worker pot-provider
 Поэтому API ходит через SOCKS5 из `YANDEX_MUSIC_API_PROXY` (туннель до российского узла,
 служба `yandex-proxy` на `coco`), а сам файл качается **напрямую**: раздача
 (`storage.yandex.net`) гео-блока не имеет, и гнать мегабайты через прокси незачем.
+- 🛑 **С 2026-10-11 туннель не работает** (INF-3): сервер-выход удалён, нужен новый. `systemctl is-active`
+  при этом отвечает `active` — живость мерить запросом `/tracks/<id>` через прокси.
 - 🛑 Схема прокси — **`socks5h://`**, не `socks5://`. У `api.music.yandex.net` локальный резолв
   отдаёт IPv6 (`2a02:6b8::5:246`), ssh-туннель его не несёт, и соединение рвётся на установке:
   `socks5h` отдаёт имя на ту сторону и резолвит уже там. Отличить по симптому нельзя — обе схемы

@@ -10,6 +10,7 @@ from anyio import to_thread
 
 from core.errors import (
     AuthRequiredError,
+    BotCheckError,
     MediaUnavailableError,
     ProviderError,
     TemporaryProviderError,
@@ -113,7 +114,7 @@ def classify_ytdlp_error(
     # Бот-челлендж проверяем первым. Сейчас наборы маркеров не пересекаются,
     # но если пересекутся — выиграет более частный случай, а не общий.
     if any(m in text for m in _BOT_CHECK_MARKERS):
-        return TemporaryProviderError(
+        return BotCheckError(
             "YouTube принял нас за бота и не отдал видео. Обычно проходит "
             "со второй попытки — если повторяется, нужен файл cookies.",
             technical=raw,

@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 
+from core.errors import MediaUnavailableError
 from providers.soundcloud_ytdlp.adapter import SoundCloudYtDlpProvider
 
 
@@ -50,3 +51,23 @@ async def test_probe_not_downloadable(monkeypatch: pytest.MonkeyPatch) -> None:
     res = await provider.probe("https://soundcloud.com/x/y")
     assert res.can_download is False
     assert res.reason_if_denied
+
+
+@pytest.mark.asyncio
+async def test_thirty_second_preview_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = SoundCloudYtDlpProvider()
+    downloads: list[bool] = []
+
+    async def fake_extract(
+        url: str, download: bool, outtmpl: str | None = None
+    ) -> dict[str, Any]:
+        downloads.append(download)
+        return {"id": 1, "duration": 30, "format_id": "http_mp3_0_1_preview"}
+
+    monkeypatch.setattr(provider, "_extract_info", fake_extract)
+
+    with pytest.raises(MediaUnavailableError):
+        await provider.download("https://soundcloud.com/x/y", "x")
+    assert downloads == [False]

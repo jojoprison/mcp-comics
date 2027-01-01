@@ -36,3 +36,7 @@ class TemporaryProviderError(ProviderError):
     """Сеть, лимит частоты, 403 на медиапоток — то, что лечится повтором."""
 
     retryable = True
+
+
+class BotCheckError(TemporaryProviderError):
+    """Площадка приняла адрес сервера за бота. Вход в аккаунт это обходит."""

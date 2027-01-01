@@ -15,6 +15,9 @@ docker compose -f docker-compose.prod.yml up -d --build api worker pot-provider
 - Образ ставит библиотеки строго из `uv.lock`. Обновить библиотеку — `uv lock --upgrade-package <имя>`,
   тесты, пересборка. Проверять выкладку **новой** ссылкой через `/download`: для уже знакомой ссылки
   бот берёт готовую запись из базы и поломку создания не покажет.
+- `yt-dlp` раз в неделю предлагает обновить Dependabot (`.github/dependabot.yml`): PR меняет только `uv.lock`.
+  Зелёные тесты не значат, что YouTube качает, они без сети. До слияния скачать 3–5 новых роликов с `coco`
+  в отдельном контейнере; выкладка — после «да» владельца.
 - `pot-provider` — sidecar `bgutil`, выдаёт YouTube proof-of-origin токены на `127.0.0.1:4416`.
   Нужен только запасному шагу с cookies.
 - `network_mode: host`; нужен host-redis на `127.0.0.1:6379` (контейнер `mf-redis` в host-сети: `docker run -d --name mf-redis --network host --restart unless-stopped redis:7-alpine`).

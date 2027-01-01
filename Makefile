@@ -9,7 +9,7 @@ help:
 	@echo "    upb          docker compose -f docker-compose.prod.yml up -d --build"
 	@echo "    down         docker compose -f docker-compose.prod.yml down -v"
 	@echo ""
-	@echo "  Docker Compose (Development — 4 containers, hot reload)"
+	@echo "  Docker Compose (Development — 3 containers, hot reload)"
 	@echo "    dup          docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d"
 	@echo "    dupb         docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build"
 	@echo "    ddown        docker compose -f docker-compose.yml -f docker-compose.dev.yml down -v"
@@ -44,10 +44,10 @@ down:
 	docker compose $(COMPOSE_PROD) down -v
 
 logs:
-	docker compose logs -f
+	docker compose $(COMPOSE_PROD) logs -f
 
 ps:
-	docker compose ps
+	docker compose $(COMPOSE_PROD) ps
 
 restart:
 	docker compose $(COMPOSE_PROD) restart

@@ -11,6 +11,8 @@ api лёг телеграм-бот: он поллится внутри того 
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 
@@ -65,3 +67,33 @@ def test_mcp_is_mounted_without_double_prefix() -> None:
     inner = [getattr(r, "path", "?") for r in mounts[0].app.routes]
 
     assert inner == ["/"], inner
+
+
+@pytest.mark.asyncio
+async def test_job_status_gives_readable_addresses(tmp_path: Path) -> None:
+    from core.domain.job import Job
+    from core.infra.db import create_db_and_tables, session_scope
+    from core.settings import get_settings
+    from mcp_music_forge.mcp_app import mcp
+    from mcp_music_forge.tools.get_job_status import get_job_status
+
+    get_settings().storage_dir = tmp_path
+    create_db_and_tables()
+    with session_scope() as s:
+        s.merge(
+            Job(
+                id="uri1",
+                provider="youtube",
+                url="u",
+                fingerprint="uri1",
+                status="succeeded",
+            )
+        )
+    final = tmp_path / "jobs" / "uri1" / "final"
+    final.mkdir(parents=True)
+    (final / "Моя песня #1.mp3").write_bytes(b"audio")
+
+    [artifact] = (await get_job_status("uri1")).artifacts
+    assert artifact.resource_uri
+    found = list(await mcp.read_resource(artifact.resource_uri))
+    assert found[0].content == b"audio"

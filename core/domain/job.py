@@ -86,13 +86,3 @@ class ArtifactDTO(BaseModel):
     size: int
     sha256: str
     resource_uri: str | None = None
-
-
-class JobStatusDTO(BaseModel):
-    id: str
-    status: JobStatus
-    error: str | None = None
-    title: str | None = None
-    artist: str | None = None
-    duration: int | None = None
-    artifacts: list[ArtifactDTO] = Field(default_factory=list)

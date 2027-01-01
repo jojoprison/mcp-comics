@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from urllib.parse import quote
 
 from pydantic import BaseModel, Field
 
@@ -34,11 +35,10 @@ def _gather_artifacts(job_id: str, storage: StoragePort) -> list[ArtifactDTO]:
                 sha = hashlib.file_digest(f, "sha256").hexdigest()
         except Exception:
             sha = ""
-        # Build resource URI matching resource templates
-        if kind is ArtifactKind.final:
-            resource_uri = f"forge://jobs/{job_id}/final/{p.name}"
-        else:
-            resource_uri = f"forge://jobs/{job_id}/original/{p.name}"
+        # Адреса обязаны совпадать с шаблонами в resources/files.py.
+        resource_uri = (
+            f"music-forge://jobs/{job_id}/{kind.value}/{quote(p.name)}"
+        )
         artifacts.append(
             ArtifactDTO(
                 kind=kind,

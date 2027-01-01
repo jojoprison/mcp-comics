@@ -22,11 +22,6 @@ async def startup(_: Any) -> None:  # pragma: no cover - worker bootstrap
     create_db_and_tables()
 
 
-async def shutdown(_: Any) -> None:  # pragma: no cover - worker bootstrap
-    # Nothing to cleanup yet
-    return None
-
-
 # Свой лимит, а не arq: тот снимает задачу через CancelledError — так же, как
 # при остановке воркера, и отличить одно от другого изнутри нельзя.
 _DOWNLOAD_TIMEOUT = 300.0
@@ -102,7 +97,6 @@ class WorkerSettings:  # pragma: no cover - settings container used by arq CLI
         cron(check_youtube_login, weekday="mon", hour=11, minute=5),
     ]
     on_startup = startup
-    on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(_settings.redis_url)
     max_jobs = 1
     # С запасом, чтобы первым срабатывал лимит в process_download.

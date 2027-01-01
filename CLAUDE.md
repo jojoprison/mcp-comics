@@ -20,7 +20,7 @@ docker compose -f docker-compose.prod.yml up -d --build api worker pot-provider
   в отдельном контейнере; выкладка — после «да» владельца.
 - `pot-provider` — sidecar `bgutil`, выдаёт YouTube proof-of-origin токены на `127.0.0.1:4416`.
   Нужен только запасному шагу с cookies.
-- `network_mode: host`; нужен host-redis на `127.0.0.1:6379` (контейнер `mf-redis` в host-сети: `docker run -d --name mf-redis --network host --restart unless-stopped redis:7-alpine`).
+- `network_mode: host`; нужен host-redis на `127.0.0.1:6379` (контейнер `mf-redis` в host-сети: `docker run -d --name mf-redis --network host --restart unless-stopped redis:7-alpine redis-server --bind 127.0.0.1`).
 - БД — sqlite `./data/db.sqlite3`; env — `.env.prod`. Публичного домена нет (внутренний/MCP).
 - 🛑 API слушает **только loopback** (`API_HOST=127.0.0.1`): у `/admin` нет пароля, а `POST /download`
   без токена. Снаружи — через туннель: `ssh -N -L 8033:127.0.0.1:8033 coco`, дальше `localhost:8033`.
@@ -57,19 +57,26 @@ YouTube просит войти. EJS-солвер challenge'ей нужен в �
 - `YANDEX_MUSIC_TOKEN` — OAuth всего аккаунта Яндекса, не только музыки: только `.env.prod`.
 - Замеры целиком — `docs/research/2026-09-21-yandex-music-geo-and-preview.md`.
 
+## Пределы бота
+Не больше 5 ссылок одновременно и 50 за сутки с одного чата (`bot/main.py`), запись до 20 минут (больше Telegram
+не примет), со входом YouTube не больше 20 запросов в час. Очередь одна на всех: `max_jobs = 1`.
+- 🛑 Не поднимать, не подумав о блокировке: YouTube закрывает адрес сервера за частые запросы.
+- 🛑 Хост ссылки проверять только через `host_matches`: поиск подстроки пускал сервер на внутренние адреса.
+
 ## Сообщение о поломке
+Раз в неделю (понедельник, 11:05) бот проверяет запасной вход на YouTube и пишет владельцу, если тот умер.
 Площадка не отдала файл — `core/services/owner_alert.py` пишет в `OWNER_CHAT_ID` (`.env.prod`), об одной
 причине не чаще раза в сутки. Отметки лежат в `data/alerts/`. Удалённый или закрытый трек не считается.
 - 🛑 Молчание не значит «всё работает»: сообщение рождается только из чьей-то ссылки. Если лёг сам бот или
   сервер, его тоже не будет.
 
 ## Досыл (redelivery)
-`core/services/redelivery.py` + cron в воркере (`workers/tasks.py`, `minute=17`): если джоба упала, а
-пользователь ждал, файл уезжает ему **реплаем на исходное сообщение** после починки. Ждущие — таблица
+`core/services/redelivery.py` + cron в воркере (`workers/tasks.py`, `minute=17`): если джоба упала или бот не
+смог отдать готовый файл, файл уезжает ему **реплаем на исходное сообщение** после починки. Ждущие — таблица
 `delivery` (одна джоба, много ждущих: джобы дедуплицируются по фингерпринту).
 Досыл берёт готовый файл из `final/`; `original/` держит MCP-ресурс
 `music-forge://jobs/{id}/original/{name}`. Поэтому чистка (`core/services/retention.py`, ночной
-cron) сносит каталог джобы **целиком** и только когда ему больше `JOBS_RETENTION_DAYS` (30) и
+cron) сносит каталог джобы **целиком** и только когда ему больше `JOBS_RETENTION_DAYS` (7) и
 никто не ждёт файл — половинчатая чистка оставила бы живые ссылки с 404.
 
 ## Хранилище

@@ -33,5 +33,4 @@
 
 - [PROV-5] 🟡 YouTube временами закрывает адрес сервера для загрузок без входа — [`bugs/providers.md`](bugs/providers.md)
 
-Закрытые: [PROV-1], [PROV-2], [PROV-3], [PROV-4], [PROV-6], [PROV-7], [WRK-1], [API-1], [INF-1], [INF-2], [INF-3] — история целиком в
-[`DONE.md`](DONE.md).
+Закрытые — в [`DONE.md`](DONE.md).

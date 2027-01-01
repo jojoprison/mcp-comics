@@ -52,8 +52,8 @@ services:
         limits:
           memory: 512M
 
-  # Выдаёт proof-of-origin токены для YouTube (плагин bgutil в api/worker
-  # ходит сюда по HTTP). Без токена YouTube отвечает 403 на медиапоток.
+  # Токены для YouTube (proof-of-origin). Нужны только запасному шагу с cookies:
+  # без входа они, наоборот, дают 403 на файле.
   pot-provider:
     # 🛑 Не ниже 2.0.0: в 1.x удалённое выполнение кода через открытый порт
     # (GHSA-qpv9-8xfj-xx9m). Версию держать равной плагину в pyproject.toml.

@@ -1,30 +1,16 @@
 # BUILD / RUN / DEPLOY
 
-Этот гайд покрывает сборку, запуск и развёртывание `mcp-music-forge`.
-Основной сценарий — Docker Compose. Локальный запуск (uv) оставлен как опция для разработки.
+Запуск для разработки и примеры запросов — в [README](README_RU.md). Здесь настройки, вход на YouTube и прод.
 
-## Требования
+## Переменные окружения
 
-- Docker + Docker Compose
-- (Опционально для локальной разработки) Python 3.12, uv
+Полный список с пояснениями — `.env.example`; на проде файл называется `.env.prod`. Без чего не будет работать:
 
-## Переменные окружения (.env)
-
-Смотри `.env.example`. Минимум:
-
-- `STORAGE_DIR=./data`
-- `DATABASE_URL=sqlite:///data/db.sqlite3`
-- `REDIS_URL=redis://localhost:6379/0`
-- `FFMPEG_BIN=ffmpeg`
-- `API_HOST=0.0.0.0`
-- `API_PORT=8033`
-- `SOUNDCLOUD_COOKIE_FILE=` (опционально, соблюдая ToU)
-- `YOUTUBE_COOKIE_FILE=` (опционально) — путь к `cookies.txt`. Без него часть
-  видео не отдаётся: YouTube периодически принимает датацентровый адрес за
-  бота. Как выгрузить правильно — ниже.
-- `YOUTUBE_POT_BASE_URL=` (опционально) — адрес sidecar-провайдера
-  proof-of-origin токенов. Пусто — плагин идёт на свой дефолт
-  `127.0.0.1:4416`.
+- `TELEGRAM_BOT_TOKEN` — без него бот не запустится, останутся API и MCP.
+- `YANDEX_MUSIC_TOKEN` — без него не качается Яндекс.Музыка, а ссылки Spotify и Apple Music ищутся хуже.
+- `YOUTUBE_COOKIE_FILE` — путь к `cookies.txt` для запасного входа на YouTube. Без него YouTube качает, пока не
+  пометит адрес сервера.
+- `OWNER_CHAT_ID` — без него бот никому не сообщит о поломке.
 
 ## Cookies для YouTube
 
@@ -88,99 +74,14 @@ ssh -L 8033:127.0.0.1:8033 coco
 **Локальная разработка не меняется:** дефолт в образе остаётся `0.0.0.0`, потому что в
 bridge-сети `127.0.0.1` внутри контейнера недостижим снаружи даже с проброшенными портами.
 
-## Запуск через Docker Compose (рекомендуется)
-
-```bash
-cp .env.example .env
-make up        # сборка и запуск стека
-```
-
-**Эндпоинты:**
-- API: http://localhost:8033
-- Админка: http://localhost:8033/admin
-- MCP HTTP: http://localhost:8033/mcp
-
-В стеке поднимаются:
-
-- `redis` — брокер очереди
-- `api` — HTTP API + MCP HTTP (и телеграм-бот: он поллится **внутри** этого
-  процесса, отдельного контейнера у него нет)
-- `worker` — ARQ воркер, обрабатывающий задания
-- `pot-provider` — sidecar `bgutil`, выдаёт YouTube proof-of-origin токены на
-  `127.0.0.1:4416` (только в `docker-compose.prod.yml`)
-
-Управление:
-
-```bash
-make logs      # логи
-make ps        # статус контейнеров
-make restart   # рестарт
-make down      # остановка и удаление
-```
-
-## Локальная сборка и запуск (через uv) — опционально
-
-```bash
-make install   # создать .venv, установить зависимости, скопировать .env
-source .venv/bin/activate
-
-make lint      # ruff + black
-make test      # mypy + pytest
-
-# запустить API
-uvicorn api.main:app --reload
-# API: http://localhost:8033, Admin: http://localhost:8033/admin, MCP HTTP: /mcp
-
-# запустить MCP (stdio)
-python -m mcp_music_forge.mcp_app
-```
-
-## Воркеры и очередь
-
-- Очередь: ARQ + Redis.
-- Воркер поднимается автоматически как сервис `worker` в `docker-compose.yml`.
-- Для локального запуска вне Docker (опционально):
-
-```bash
-arq workers.tasks.WorkerSettings
-```
-
-## Примеры запросов
-
-```bash
-# проверка здоровья
-curl -s http://localhost:8033/health | jq
-# {"status": "ok"}
-
-# поставить задачу скачивания (SoundCloud ссылка с разрешённым скачиванием по ToU)
-curl -s -X POST 'http://localhost:8033/download?url=https://soundcloud.com/artist/track' | jq
-# {"job_id": "abc123", "status": "queued"}
-
-# статус задачи
-curl -s http://localhost:8033/jobs/<job_id> | jq
-```
-
 ## Деплой
 
-### Вариант 1: Docker Compose (single host)
+Команды выкладки и требования к серверу — в [`CLAUDE.md`](../CLAUDE.md), раздел «Запуск (prod)». На новом сервере
+сначала скопировать `.env.example` в `.env.prod` и заполнить. `make upb` запускает тот же боевой стек.
 
-- Скопировать `.env.example` в `.env.prod`, настроить пути/порты, примонтировать `./data`.
-- Запустить: `docker compose -f docker-compose.prod.yml up -d --build` (без `-f` поднимется стек для разработки).
-
-### Вариант 2: Kubernetes (подготовка)
-
-- Собрать образ API/worker из `Dockerfile.api`.
-- Пробросить переменные окружения как `ConfigMap`/`Secret`.
-- PVC для `STORAGE_DIR`.
-- Внешний Redis (или встроенный chart).
-- Ingress для API.
+В боевом стеке три сервиса: `api` (HTTP, MCP и Telegram-бот в одном процессе), `worker` и `pot-provider`. Redis —
+отдельный контейнер на сервере, в compose его нет.
 
 ## Наблюдаемость
 
 - Логи — `docker compose -f docker-compose.prod.yml logs`, не больше 30 МБ на контейнер.
-
-## Правовые ограничения
-
-- Провайдер SoundCloud уважает ToU: скачивание возможно только если трек помечен как `downloadable`/имеет
-  `download_url`.
-- Cookie‑файл поддерживается, но использовать строго в рамках правил сервиса.

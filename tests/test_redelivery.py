@@ -399,3 +399,29 @@ async def test_crash_in_redelivery_keeps_the_waiter(
     monkeypatch.setattr(redelivery, "process_job", crash)
     await redelivery.redeliver_pending()
     assert redelivery.pending_job_ids() == ["j"]
+
+
+def test_delivery_closes_earlier_requests_of_the_same_chat() -> None:
+    # Первая попытка упала, человек прислал ссылку ещё раз и получил файл.
+    _job("j", JobStatus.succeeded.value)
+    _delivery("j", chat_id=1, message_id=1)
+    _delivery("j", chat_id=2, message_id=2)
+    redelivery.mark_delivered(_delivery("j", chat_id=1, message_id=3))
+    assert [chat for _, chat, _ in redelivery._waiters_of("j")] == [2]
+
+
+async def test_one_chat_gets_one_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _job("j", JobStatus.succeeded.value)
+    _delivery("j", chat_id=1, message_id=1)
+    _delivery("j", chat_id=1, message_id=2)
+    sent: list[object] = []
+
+    async def fake_send(**kwargs: object) -> None:
+        sent.append(kwargs["chat_id"])
+
+    monkeypatch.setattr(redelivery, "send_audio_reply", fake_send)
+    await redelivery._send_to_waiters("j", tmp_path / "x", None, None, None)
+    assert sent == [1]
+    assert redelivery._waiters_of("j") == []

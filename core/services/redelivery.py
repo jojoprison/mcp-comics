@@ -173,7 +173,10 @@ async def _send_to_waiters(
     duration: int | None,
 ) -> int:
     sent = 0
+    served: set[int] = set()
     for delivery_id, chat_id, message_id in _waiters_of(job_id):
+        if chat_id in served:
+            continue
         try:
             await send_audio_reply(
                 chat_id=chat_id,
@@ -191,6 +194,7 @@ async def _send_to_waiters(
             continue
 
         mark_delivered(delivery_id)
+        served.add(chat_id)
         sent += 1
 
     return sent
@@ -227,12 +231,15 @@ def _bump_attempts(job_id: str, reason: str) -> None:
 
 
 def mark_delivered(delivery_id: str) -> None:
+    """Закрывает и прежние запросы этого чата: файл у человека уже есть."""
     with session_scope() as s:
         row = s.get(Delivery, delivery_id)
         if row:
-            row.delivered_at = datetime.now()
-            row.last_error = None
-            s.add(row)
+            s.query(Delivery).filter(
+                col(Delivery.job_id) == row.job_id,
+                col(Delivery.chat_id) == row.chat_id,
+                col(Delivery.delivered_at).is_(None),
+            ).update({"delivered_at": datetime.now(), "last_error": None})
 
 
 def _mark_error(delivery_id: str, error: str) -> None:

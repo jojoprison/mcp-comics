@@ -121,7 +121,8 @@ async def command_start_handler(message: Message) -> None:
 @dp.message()
 async def handle_message(message: Message) -> None:
     found = re.search(r"https?://\S+", message.text or message.caption or "")
-    url = found.group() if found else ""
+    # Ссылка в конце фразы или в скобках приходит вместе со знаком.
+    url = found.group().rstrip(".,;:!?)]}>»\"'") if found else ""
     if not is_valid_url(url):
         await message.answer(
             "Please send a valid YouTube, SoundCloud, Yandex Music, "

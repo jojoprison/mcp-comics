@@ -71,3 +71,29 @@ async def test_thirty_second_preview_is_refused(
     with pytest.raises(MediaUnavailableError):
         await provider.download("https://soundcloud.com/x/y", "x")
     assert downloads == [False]
+
+
+@pytest.mark.parametrize(
+    ("url", "allowed"),
+    [
+        # Плеер несёт внутри чужой адрес, общий экстрактор открыл бы его.
+        (
+            "https://w.soundcloud.com/player/?url=http://127.0.0.1/x",
+            ["soundcloud.*"],
+        ),
+        # Короткую ссылку раскрывает только общий экстрактор.
+        ("https://on.soundcloud.com/x", None),
+    ],
+)
+async def test_generic_extractor_only_for_short_links(
+    monkeypatch: pytest.MonkeyPatch, url: str, allowed: list[str] | None
+) -> None:
+    seen: list[dict] = []
+
+    async def fake_run(self, url: str, download: bool, opts: dict) -> dict:
+        seen.append(opts)
+        return {}
+
+    monkeypatch.setattr(SoundCloudYtDlpProvider, "_run_ytdlp", fake_run)
+    await SoundCloudYtDlpProvider()._extract_info(url, False)
+    assert seen[0].get("allowed_extractors") == allowed

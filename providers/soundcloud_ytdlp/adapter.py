@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from core.errors import MediaUnavailableError
-from core.ports.provider_port import ProbeResult
+from core.ports.provider_port import ProbeResult, host_matches
 from core.settings import get_settings
 from providers.ytdlp_base import YtDlpProvider
 
@@ -22,6 +22,20 @@ class SoundCloudYtDlpProvider(YtDlpProvider):
 
     def _cookie_file(self) -> Path | None:
         return get_settings().soundcloud_cookie_file
+
+    async def _extract_info(
+        self,
+        url: str,
+        download: bool,
+        outtmpl: str | None = None,
+        **extra_opts: Any,
+    ) -> dict[str, Any]:
+        # 🛑 Общий экстрактор идёт по любому адресу, а ссылка на плеер
+        # (w.soundcloud.com/player/?url=…) несёт чужой адрес внутри. Он нужен
+        # только коротким ссылкам: их перенаправляет сам SoundCloud.
+        if not host_matches(url, ("on.soundcloud.com",)):
+            extra_opts["allowed_extractors"] = ["soundcloud.*"]
+        return await super()._extract_info(url, download, outtmpl, **extra_opts)
 
     async def search(self, query: str) -> list[dict[str, Any]]:
         # extract_flat: длительность есть уже в выдаче, а полный разбор

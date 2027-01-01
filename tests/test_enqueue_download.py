@@ -77,3 +77,18 @@ async def test_downloaded_address_is_the_one_used_to_find_repeats() -> None:
     plain = "https://www.youtube.com/watch?v=abc"
     job_id = (await tool.enqueue_download(plain + "&si=x;v=other#v=o")).job_id
     assert _get(job_id).url == plain
+
+
+async def test_dead_queue_leaves_the_job_for_redelivery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job_id = (await tool.enqueue_download(URL)).job_id
+    _set(job_id, JobStatus.failed, "старый отказ")
+
+    async def no_redis(_: str) -> None:
+        raise ConnectionError("redis")
+
+    monkeypatch.setattr(tool, "enqueue_download_job", no_redis)
+    with pytest.raises(ConnectionError):
+        await tool.enqueue_download(URL)
+    assert _get(job_id).status == "failed"

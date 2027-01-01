@@ -98,7 +98,7 @@ def _delivered() -> list[bool]:
 async def test_file_is_sent_and_marked_delivered(enqueued: list[str]) -> None:
     # «<» в названии ломал отправку: подпись уходит как HTML.
     _job(JobStatus.succeeded, title="I <3 U")
-    message = _Message(f"лови {URL} огонь")
+    message = _Message(f"огонь ({URL}).")
     message.status_gone = True  # человек удалил служебное сообщение
     await bot.handle_message(message)
     assert enqueued == [URL]

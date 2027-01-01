@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from core.domain.job import Job, JobStatus
 from core.infra.db import session_scope
+from core.services.download_orchestrator import mark_failed
 from core.services.provider_registry import detect_provider
 from core.services.queue import enqueue_download_job
 from core.settings import get_settings
@@ -97,5 +98,10 @@ async def enqueue_download(
             s.add(job)
             status = JobStatus.queued
     # enqueue outside session
-    await enqueue_download_job(job_id)
+    try:
+        await enqueue_download_job(job_id)
+    except Exception:
+        # Из «в очереди» досыл её не заберёт, и ждущие остались бы без файла.
+        mark_failed(job_id, "Очередь недоступна. Попробуй чуть позже.")
+        raise
     return EnqueueResult(job_id=job_id, status=status)

@@ -155,6 +155,22 @@ def _fetch_sync(track_id: str) -> tuple[Any, list[Any]]:
     return track, list(track.get_download_info() or [])
 
 
+def _search_sync(query: str) -> list[dict[str, Any]]:
+    result = _build_client().search(query, type_="track")
+    tracks = result.tracks.results if result and result.tracks else []
+    return [
+        {
+            "url": f"https://music.yandex.ru/track/{t.id}",
+            # Пометка «Remix», «Live» лежит отдельно от названия.
+            "title": " ".join(p for p in (t.title, t.version) if p),
+            "artist": _artist_of(t) or "",
+            "duration": (t.duration_ms or 0) / 1000,
+        }
+        for t in tracks[:10]
+        if t.available
+    ]
+
+
 def _direct_link_sync(info: Any) -> str:
     return str(info.get_direct_link())
 
@@ -308,6 +324,12 @@ class YandexMusicProvider(ProviderPort):
 
     async def _fetch(self, track_id: str) -> tuple[Any, list[Any]]:
         return await self._in_thread(_fetch_sync, track_id)
+
+    async def search(self, query: str) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = await self._in_thread(
+            _search_sync, query
+        )
+        return found
 
     async def _direct_link(self, info: Any) -> str:
         return await self._in_thread(_direct_link_sync, info)

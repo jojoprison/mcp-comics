@@ -174,6 +174,9 @@ class YtDlpProvider(ProviderPort):
             "nocheckcertificate": True,
             "outtmpl": outtmpl or "%(title)s.%(ext)s",
             "format": "bestaudio/best",
+            # Ссылка из YouTube-микса (watch?v=…&list=RD…) иначе тянет весь
+            # почти бесконечный плейлист и на пять минут занимает очередь.
+            "noplaylist": True,
         }
         opts.update(self._extra_ydl_opts())
 

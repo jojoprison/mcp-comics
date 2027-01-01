@@ -156,3 +156,9 @@ def test_can_handle_matches_own_hosts_only() -> None:
     assert yt.can_handle("https://soundcloud.com/a/b") is False
     assert sc.can_handle("https://soundcloud.com/a/b") is True
     assert sc.can_handle("https://www.youtube.com/watch?v=abc") is False
+
+
+def test_playlist_tail_never_expands() -> None:
+    # Ссылка из YouTube-микса занимала единственный слот очереди на 5 минут.
+    for provider in (YouTubeProvider(), SoundCloudYtDlpProvider()):
+        assert provider._build_opts(None)["noplaylist"] is True

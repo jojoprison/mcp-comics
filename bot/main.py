@@ -114,7 +114,7 @@ async def monitor_job(message: Message, job_id: str, api_base: str):
 async def command_start_handler(message: Message) -> None:
     await message.answer(
         f"Hello, {message.from_user.full_name}! Send me a YouTube, "
-        "SoundCloud or Yandex Music link to download."
+        "SoundCloud, Yandex Music, Spotify or Apple Music link to download."
     )
 
 @dp.message()
@@ -123,7 +123,8 @@ async def handle_message(message: Message) -> None:
     
     if not text:
         await message.answer(
-            "Please send a valid YouTube, SoundCloud or Yandex Music link."
+            "Please send a valid YouTube, SoundCloud, Yandex Music, "
+            "Spotify or Apple Music link."
         )
         return
 
@@ -131,7 +132,8 @@ async def handle_message(message: Message) -> None:
     
     if not is_valid_url(text):
         await message.answer(
-            "Please send a valid YouTube, SoundCloud or Yandex Music link."
+            "Please send a valid YouTube, SoundCloud, Yandex Music, "
+            "Spotify or Apple Music link."
         )
         return
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from core.ports.provider_port import ProbeResult
 from core.settings import get_settings
@@ -20,6 +21,21 @@ class SoundCloudYtDlpProvider(YtDlpProvider):
 
     def _cookie_file(self) -> Path | None:
         return get_settings().soundcloud_cookie_file
+
+    async def search(self, query: str) -> list[dict[str, Any]]:
+        # extract_flat: длительность есть уже в выдаче, а полный разбор
+        # каждого трека падал бы целиком на одном закрытом.
+        opts = {**self._build_opts(None), "extract_flat": True}
+        info = await self._run_ytdlp(f"scsearch10:{query}", False, opts)
+        return [
+            {
+                "url": e.get("webpage_url") or e["url"],
+                "title": e.get("title") or "",
+                "artist": e.get("uploader") or "",
+                "duration": e.get("duration") or 0,
+            }
+            for e in info.get("entries") or []
+        ]
 
     async def probe(self, url: str) -> ProbeResult:
         info = await self._extract_info(url, download=False)

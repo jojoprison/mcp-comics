@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -24,17 +25,27 @@ async def shutdown(_: Any) -> None:  # pragma: no cover - worker bootstrap
     return None
 
 
+def _mark_failed(job_id: str, error: str) -> None:
+    with session_scope() as s:
+        j = s.get(Job, job_id)
+        if j:
+            j.status = JobStatus.failed.value
+            j.error = error
+            s.add(j)
+
+
 async def process_download(ctx: Any, job_id: str) -> None:
     try:
         await process_job(job_id)
+    except asyncio.CancelledError:
+        # Так arq снимает задачу по таймауту. Это BaseException, ветка ниже
+        # его не видит, и джоба навсегда оставалась «выполняется».
+        _mark_failed(
+            job_id, "Загрузка не уложилась в отведённое время и остановлена."
+        )
+        raise
     except Exception as e:  # noqa: BLE001
-        # Mark as failed
-        with session_scope() as s:
-            j = s.get(Job, job_id)
-            if j:
-                j.status = JobStatus.failed.value
-                j.error = str(e)
-                s.add(j)
+        _mark_failed(job_id, str(e))
         # Do not re-raise to keep ARQ from trying to
         # serialize complex exceptions
         return None

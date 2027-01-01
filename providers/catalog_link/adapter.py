@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -17,6 +18,8 @@ from core.errors import (
 from core.ports.provider_port import ProbeResult, ProviderPort
 from providers.soundcloud_ytdlp.adapter import SoundCloudYtDlpProvider
 from providers.yandex_music.adapter import YandexMusicProvider
+
+_T = TypeVar("_T")
 
 _SPOTIFY_HOST = "open.spotify.com"
 _APPLE_HOST = "music.apple.com"
@@ -32,18 +35,34 @@ _TITLE_NOISE_RE = re.compile(
 )
 _ARTIST_SPLIT_RE = re.compile(r",|&|\s(?:feat|ft)\.?\s|\sx\s", re.I)
 
+
+def _words(text: str) -> set[str]:
+    plain = "".join(
+        c
+        for c in unicodedata.normalize("NFKD", text.casefold())
+        if not unicodedata.combining(c)
+    )
+    return set(re.findall(r"\w+", plain))
+
+
+# Списки прогоняем через _words: он разбирает «й» на «и» и значок, и слово,
+# записанное как есть, не совпало бы никогда.
 # Другая запись под тем же названием. Длительность её не всегда выдаёт:
 # караоке и инструменталы обычно той же длины, что оригинал.
-_VARIANT_WORDS = frozenset(
+_VARIANT_WORDS = _words(
     "karaoke cover remix instrumental slowed reverb sped nightcore live "
-    "acoustic tribute mashup 8d караоке кавер ремикс минус минусовка".split()
+    "acoustic tribute mashup 8d version demo "
+    "караоке кавер ремикс минус минусовка версия демо"
 )
 # Слова, которые в названии чужой загрузки ничего не меняют.
-_FILLER_WORDS = frozenset(
+_FILLER_WORDS = _words(
     "official audio video music lyrics lyric hd hq prod by free download "
-    "explicit клип официальный".split()
+    "explicit клип официальный"
 )
-_FEAT_RE = re.compile(r"[(\[]?\b(?:feat|ft)\b\.?[^)\]]*[)\]]?", re.I)
+# До разделителя, а не до конца: дальше может стоять второй трек попурри.
+_FEAT_RE = re.compile(
+    r"[(\[]?\b(?:feat|ft)\b\.?(?:(?!\s[-–—/|+]\s)[^)\]])*[)\]]?", re.I
+)
 _MAX_DURATION_DIFF = 3.0
 
 
@@ -64,15 +83,6 @@ class Candidate:
     title: str
     artist: str
     duration: float
-
-
-def _words(text: str) -> set[str]:
-    plain = "".join(
-        c
-        for c in unicodedata.normalize("NFKD", text.casefold())
-        if not unicodedata.combining(c)
-    )
-    return set(re.findall(r"\w+", plain))
 
 
 def is_same_track(meta: TrackMeta, cand: Candidate) -> bool:
@@ -207,22 +217,27 @@ class CatalogLinkProvider(ProviderPort):
         self._soundcloud = SoundCloudYtDlpProvider()
 
     def can_handle(self, url: str) -> bool:
-        return urlsplit(url).hostname in (_SPOTIFY_HOST, _APPLE_HOST)
+        try:
+            return urlsplit(url).hostname in (_SPOTIFY_HOST, _APPLE_HOST)
+        except ValueError:  # «https://[текст» — не адрес
+            return False
 
-    async def _find(self, url: str) -> tuple[ProviderPort, str]:
+    async def _from_first_source(
+        self, url: str, action: Callable[[ProviderPort, str], Awaitable[_T]]
+    ) -> _T:
+        """Отказ площадки на любом шаге — повод спросить следующую."""
         meta = await resolve(url)
-        failure: ProviderError | None = None
+        failure: ProviderError | PermissionError | None = None
         for source in (self._yandex, self._soundcloud):
             try:
-                candidates = [
-                    Candidate(**c) for c in await source.search(meta.query)
-                ]
-            except ProviderError as exc:
-                failure = exc
-                continue
-            for cand in candidates:
-                if is_same_track(meta, cand):
-                    return source, cand.url
+                for found in await source.search(meta.query):
+                    cand = Candidate(**found)
+                    if is_same_track(meta, cand):
+                        return await action(source, cand.url)
+            except (ProviderError, PermissionError) as exc:
+                # Поправимый отказ важнее: по нему джобу повторят.
+                if not getattr(failure, "retryable", False):
+                    failure = exc
         # Площадка лежала — «не нашёл» было бы неправдой: повтор поможет.
         if failure is not None:
             raise failure
@@ -234,11 +249,16 @@ class CatalogLinkProvider(ProviderPort):
         )
 
     async def probe(self, url: str) -> ProbeResult:
-        source, found = await self._find(url)
-        return await source.probe(found)
+        return await self._from_first_source(
+            url, lambda source, found: source.probe(found)
+        )
 
     async def download(
         self, url: str, dest_dir: str, *, respect_tou: bool = True
     ) -> tuple[str, ProbeResult]:
-        source, found = await self._find(url)
-        return await source.download(found, dest_dir, respect_tou=respect_tou)
+        return await self._from_first_source(
+            url,
+            lambda source, found: source.download(
+                found, dest_dir, respect_tou=respect_tou
+            ),
+        )

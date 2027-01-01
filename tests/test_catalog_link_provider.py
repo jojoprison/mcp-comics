@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from core.errors import (
+    AuthRequiredError,
     MediaUnavailableError,
     ProviderError,
     TemporaryProviderError,
@@ -44,6 +45,7 @@ def _same(meta: TrackMeta, *args: Any) -> bool:
         ("Blinding Lights", "The Weeknd", 203),
         ("Blinding Lights (Official Audio)", "The Weeknd"),
         ("Blinding Lights (feat. Somebody Else)", "The Weeknd"),
+        ("Blinding Lights (официальный клип)", "The Weeknd"),
     ],
 )
 def test_match_accepts_same_recording(args: tuple[Any, ...]) -> None:
@@ -59,6 +61,7 @@ def test_match_accepts_same_recording(args: tuple[Any, ...]) -> None:
         ("Save Your Tears", "The Weeknd"),
         # Попурри той же длины — настоящая ошибка с прода.
         ("The Weeknd & Sia - Blinding Lights / Cheap Thrills", "someone"),
+        ("The Weeknd ft. Sia - Blinding Lights / Cheap Thrills", "someone"),
         # 30 секунд — отрывок, который SoundCloud отдаёт без подписки.
         ("Blinding Lights", "The Weeknd", 30),
         ("Blinding Lights", "The Weeknd", 204),
@@ -76,6 +79,10 @@ def test_match_ignores_title_tail_but_not_version() -> None:
     live = TrackMeta("Stand By Me (Live at The Shop)", ("Ashe",), 200)
     assert _same(live, "Stand By Me Live at The Shop", "Ashe")
     assert not _same(live, "Stand By Me", "Ashe")
+    # Перезапись той же длины, что и оригинал.
+    taylor = TrackMeta("Love Story (Taylor's Version)", ("Taylor Swift",), 200)
+    assert _same(taylor, "Love Story (Taylor’s Version)", "Taylor Swift")
+    assert not _same(taylor, "Love Story", "Taylor Swift")
 
 
 def test_registry_routes_only_real_hosts() -> None:
@@ -88,6 +95,8 @@ def test_registry_routes_only_real_hosts() -> None:
     assert detect_provider("https://evil.example/open.spotify.com/track/a") is (
         None
     )
+    # Не адрес: бот должен ответить «пришли ссылку», а не упасть молча.
+    assert detect_provider("https://[foo") is None
 
 
 class _Resp:
@@ -246,3 +255,27 @@ async def test_no_match_never_downloads_wrong_track(
     with pytest.raises(error):
         await provider.download("u", "d", respect_tou=False)
     assert downloads == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("soundcloud", "error"),
+    [([_GOOD], None), ([_BAD], AuthRequiredError)],
+)
+async def test_failed_download_falls_through_to_next_source(
+    monkeypatch: pytest.MonkeyPatch, soundcloud: Any, error: Any
+) -> None:
+    # Поиск в Яндексе работает и без Плюса, отказ приходит на скачивании.
+    provider, downloads = _provider(monkeypatch, [_GOOD], soundcloud)
+
+    async def no_plus(*args: Any, **kwargs: Any) -> Any:
+        raise AuthRequiredError("нужен Плюс")
+
+    monkeypatch.setattr(provider._yandex, "download", no_plus)
+    if error:
+        with pytest.raises(error):
+            await provider.download("u", "d", respect_tou=False)
+        assert downloads == []
+    else:
+        await provider.download("u", "d", respect_tou=False)
+        assert downloads == [("soundcloud", "https://x/Blinding Lights")]

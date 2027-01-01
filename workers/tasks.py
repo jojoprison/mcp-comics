@@ -25,6 +25,11 @@ async def shutdown(_: Any) -> None:  # pragma: no cover - worker bootstrap
     return None
 
 
+# Свой лимит, а не arq: тот снимает задачу через CancelledError — так же, как
+# при остановке воркера, и отличить одно от другого изнутри нельзя.
+_DOWNLOAD_TIMEOUT = 300.0
+
+
 def _mark_failed(job_id: str, error: str) -> None:
     with session_scope() as s:
         j = s.get(Job, job_id)
@@ -36,14 +41,14 @@ def _mark_failed(job_id: str, error: str) -> None:
 
 async def process_download(ctx: Any, job_id: str) -> None:
     try:
-        await process_job(job_id)
-    except asyncio.CancelledError:
-        # Так arq снимает задачу по таймауту. Это BaseException, ветка ниже
-        # его не видит, и джоба навсегда оставалась «выполняется».
+        # CancelledError не ловим: воркер останавливают, и arq сам повторит
+        # джобу после старта.
+        async with asyncio.timeout(_DOWNLOAD_TIMEOUT):
+            await process_job(job_id)
+    except TimeoutError:
         _mark_failed(
             job_id, "Загрузка не уложилась в отведённое время и остановлена."
         )
-        raise
     except Exception as e:  # noqa: BLE001
         _mark_failed(job_id, str(e))
         # Do not re-raise to keep ARQ from trying to
@@ -96,3 +101,5 @@ class WorkerSettings:  # pragma: no cover - settings container used by arq CLI
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(_settings.redis_url)
     max_jobs = 1
+    # С запасом, чтобы первым срабатывал лимит в process_download.
+    job_timeout = _DOWNLOAD_TIMEOUT + 30

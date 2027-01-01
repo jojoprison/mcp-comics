@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 
 from core.errors import (
+    AuthRequiredError,
     MediaUnavailableError,
     ProviderError,
     TemporaryProviderError,
@@ -235,9 +236,15 @@ class CatalogLinkProvider(ProviderPort):
                     if is_same_track(meta, cand):
                         return await action(source, cand.url)
             except (ProviderError, PermissionError) as exc:
-                # Поправимый отказ важнее: по нему джобу повторят.
-                if not getattr(failure, "retryable", False):
-                    failure = exc
+                # Поправимый отказ важнее: по нему джобу повторят. Следом отказ
+                # входа: это поломка у нас, о ней пишут владельцу.
+                if getattr(failure, "retryable", False):
+                    continue
+                if isinstance(failure, AuthRequiredError) and not getattr(
+                    exc, "retryable", False
+                ):
+                    continue
+                failure = exc
         # Площадка лежала — «не нашёл» было бы неправдой: повтор поможет.
         if failure is not None:
             raise failure

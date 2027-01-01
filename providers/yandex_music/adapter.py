@@ -179,10 +179,22 @@ _FILE_INFO_QUALITY = {("mp3", 192): "nq", ("mp3", 320): "hq"}
 def _direct_link_sync(track: Any, info: Any) -> str:
     # Старая ссылка части аккаунтов отдаёт короткий отрывок без ошибки,
     # поэтому сначала новый запрос. Чего он не умеет — по-старому.
+    from yandex_music.exceptions import (
+        BadRequestError,
+        NotFoundError,
+        UnauthorizedError,
+    )
+
     variant = (info.codec, info.bitrate_in_kbps)
     quality = _FILE_INFO_QUALITY.get(variant)
     if quality:
-        found = track.get_file_info(quality, [info.codec])
+        try:
+            found = track.get_file_info(quality, [info.codec])
+        except (BadRequestError, NotFoundError, UnauthorizedError) as exc:
+            # Ключ подписи зашит в библиотеку, и Яндекс может его сменить.
+            # Сеть и таймаут не ловим: их лечит повтор всей загрузки.
+            _log.warning("get-file-info отказал: %s", type(exc).__name__)
+            found = None
         file = found.download_info if found else None
         if file and file.url and (file.codec, file.bitrate) == variant:
             return str(file.url)

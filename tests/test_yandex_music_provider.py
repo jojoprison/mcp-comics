@@ -5,6 +5,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from yandex_music.exceptions import (
+    NotFoundError,
+    TimedOutError,
+    UnauthorizedError,
+)
 
 from core.errors import (
     AuthRequiredError,
@@ -409,3 +414,30 @@ def test_direct_link_prefers_new_request(
 
     assert ym._direct_link_sync(track, info) == expected
     assert asked == ([("hq", ["mp3"])] if codec == "mp3" else [])
+
+
+@pytest.mark.parametrize(
+    ("error", "falls_back"),
+    [
+        (UnauthorizedError("bad sign"), True),
+        (NotFoundError("Not Found"), True),
+        # Старая ссылка могла бы дать отрывок, а он повторов не получает.
+        (TimedOutError(), False),
+    ],
+)
+def test_direct_link_survives_refused_new_request(
+    error: Exception, falls_back: bool
+) -> None:
+    info = _info(320)
+    info.get_direct_link = lambda: "https://old"
+
+    def get_file_info(quality: str, codecs: list[str]) -> Any:
+        raise error
+
+    track = _track(get_file_info=get_file_info)
+
+    if falls_back:
+        assert ym._direct_link_sync(track, info) == "https://old"
+    else:
+        with pytest.raises(TimedOutError):
+            ym._direct_link_sync(track, info)

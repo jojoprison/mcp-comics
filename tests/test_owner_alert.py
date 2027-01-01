@@ -12,10 +12,11 @@ from core.errors import (
     BotCheckError,
     MediaUnavailableError,
     ProviderError,
+    TrackAuthRequiredError,
 )
 from core.infra.db import create_db_and_tables, session_scope
 from core.services import download_orchestrator, owner_alert
-from core.settings import get_settings
+from core.settings import AppSettings, get_settings
 from workers import tasks
 
 
@@ -76,6 +77,7 @@ async def test_same_reason_is_sent_once_a_day(
     "exc",
     [
         MediaUnavailableError("удалено"),
+        TrackAuthRequiredError("возраст"),
         ProviderError("ссылка не на трек"),
         PermissionError("автор запретил"),
     ],
@@ -134,3 +136,10 @@ async def test_worker_crash_reaches_owner(
     monkeypatch.setattr(tasks, "process_job", boom)
     await tasks.process_download(None, "youtube")
     assert len(sent) == 1 and type(exc).__name__ in sent[0][1]
+
+
+def test_empty_owner_means_nobody(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OWNER_CHAT_ID", "")
+    assert AppSettings().owner_chat_id is None
+    monkeypatch.setenv("OWNER_CHAT_ID", "42")
+    assert AppSettings().owner_chat_id == 42

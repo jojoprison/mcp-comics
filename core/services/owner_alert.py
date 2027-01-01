@@ -11,6 +11,7 @@ from core.errors import (
     AuthRequiredError,
     ProviderError,
     TemporaryProviderError,
+    TrackAuthRequiredError,
 )
 from core.infra.db import session_scope
 from core.settings import get_settings
@@ -22,7 +23,9 @@ _SEND_TIMEOUT = 10
 
 
 def _is_our_problem(exc: Exception) -> bool:
-    """Удалённый трек или ссылка не на трек — не поломка площадки."""
+    """Удалённый или закрытый трек, ссылка не на трек — не поломка."""
+    if isinstance(exc, TrackAuthRequiredError):
+        return False
     if isinstance(exc, ProviderError):
         return isinstance(exc, AuthRequiredError | TemporaryProviderError)
     return not isinstance(exc, PermissionError)

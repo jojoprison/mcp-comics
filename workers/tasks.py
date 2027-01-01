@@ -7,7 +7,8 @@ from typing import Any
 from arq import cron
 from arq.connections import RedisSettings
 
-from core.infra.db import create_db_and_tables
+from core.domain.job import Job, JobStatus
+from core.infra.db import create_db_and_tables, session_scope
 from core.services.download_orchestrator import mark_failed, process_job
 from core.services.owner_alert import alert_owner, warn_youtube_login
 from core.services.redelivery import redeliver_pending
@@ -17,9 +18,14 @@ from core.settings import get_settings
 _log = logging.getLogger(__name__)
 
 
-async def startup(_: Any) -> None:  # pragma: no cover - worker bootstrap
-    # Ensure DB tables exist
+async def startup(_: Any) -> None:
     create_db_and_tables()
+    # Воркер один, значит «в работе» на старте — след убитого процесса. Иначе
+    # такая загрузка висит вечно: досыл берёт только упавшие.
+    with session_scope() as s:
+        s.query(Job).filter_by(status=JobStatus.running.value).update(
+            {"status": JobStatus.failed.value, "error": "Загрузка прервалась."}
+        )
 
 
 # Свой лимит, а не arq: тот снимает задачу через CancelledError — так же, как

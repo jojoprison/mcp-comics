@@ -16,7 +16,11 @@ from core.errors import (
     TemporaryProviderError,
     TrackAuthRequiredError,
 )
-from core.ports.provider_port import ProviderPort
+from core.ports.provider_port import (
+    ProviderPort,
+    host_matches,
+    reject_too_long,
+)
 
 # Подстрока в тексте ошибки yt-dlp → что сказать пользователю.
 # Порядок значим: первое совпадение выигрывает, поэтому частные случаи
@@ -58,6 +62,12 @@ _UNAVAILABLE_MARKERS = (
     "not available from your location",
     "this live event has ended",
     "http error 404",
+    "incomplete youtube id",
+    "unsupported url",
+    "no suitable extractor",
+    "live event will begin",
+    "premieres in",
+    "removed for violating",
 )
 
 
@@ -138,7 +148,10 @@ def classify_ytdlp_error(
             technical=raw,
         )
 
-    if any(m in text for m in _UNAVAILABLE_MARKERS):
+    # «Video unavailable … rate-limited by YouTube»: ролик цел, частим мы.
+    if "rate-limited" not in text and any(
+        m in text for m in _UNAVAILABLE_MARKERS
+    ):
         return MediaUnavailableError(
             "Видео недоступно: удалено, приватное или закрыто для нашего "
             "региона.",
@@ -168,7 +181,7 @@ class YtDlpProvider(ProviderPort):
     fallback_ext: str = "m4a"
 
     def can_handle(self, url: str) -> bool:
-        return any(h in url for h in self.hosts)
+        return host_matches(url, self.hosts)
 
     def _extra_ydl_opts(self) -> dict[str, Any]:
         """Опции, специфичные для площадки."""
@@ -183,12 +196,15 @@ class YtDlpProvider(ProviderPort):
             "quiet": True,
             "noprogress": True,
             "ignoreerrors": False,
-            "nocheckcertificate": True,
             "outtmpl": outtmpl or "%(title)s.%(ext)s",
             "format": "bestaudio/best",
             # Ссылка из YouTube-микса (watch?v=…&list=RD…) иначе тянет весь
             # почти бесконечный плейлист и на пять минут занимает очередь.
             "noplaylist": True,
+            # Ссылка на канал или плейлист: берём одну запись и не разбираем
+            # её, дальше такую ссылку отклонит `_require_single_track`.
+            "playlist_items": "1",
+            "extract_flat": "in_playlist",
         }
         opts.update(self._extra_ydl_opts())
 
@@ -205,6 +221,22 @@ class YtDlpProvider(ProviderPort):
                 opts["paths"] = {"home": base_dir}
 
         return opts
+
+    def _require_single_track(self, info: dict[str, Any]) -> None:
+        """Отказывает до скачивания тому, что нельзя отдать одним файлом."""
+        if "entries" in info:
+            raise ProviderError(
+                "Нужна ссылка на один трек, а не на канал или плейлист."
+            )
+        # 🛑 Эфир не кончается: yt-dlp писал бы его, пока не забьётся диск,
+        # и наш таймаут сам поток не останавливает.
+        if info.get("live_status") in ("is_live", "post_live") or info.get(
+            "is_live"
+        ):
+            raise MediaUnavailableError(
+                "Прямые эфиры не качаю. Пришли ссылку на готовую запись."
+            )
+        reject_too_long(info.get("duration"))
 
     async def _extract_info(
         self,

@@ -60,7 +60,10 @@ class Job(SQLModel, table=True):
     artwork_url: str | None = None
 
     created_at: datetime = SQLField(default_factory=datetime.now)
-    updated_at: datetime = SQLField(default_factory=datetime.now)
+    updated_at: datetime = SQLField(
+        default_factory=datetime.now,
+        sa_column_kwargs={"onupdate": datetime.now},
+    )
 
     def __str__(self) -> str:
         return f"({self.id}) {self.title or self.url}"
@@ -83,13 +86,3 @@ class ArtifactDTO(BaseModel):
     size: int
     sha256: str
     resource_uri: str | None = None
-
-
-class JobStatusDTO(BaseModel):
-    id: str
-    status: JobStatus
-    error: str | None = None
-    title: str | None = None
-    artist: str | None = None
-    duration: int | None = None
-    artifacts: list[ArtifactDTO] = Field(default_factory=list)

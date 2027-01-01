@@ -441,3 +441,21 @@ def test_direct_link_survives_refused_new_request(
     else:
         with pytest.raises(TimedOutError):
             ym._direct_link_sync(track, info)
+
+
+async def test_hour_long_podcast_is_refused_before_download(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    provider = YandexMusicProvider()
+    track = _track()
+    track.duration_ms = 3_600_000
+    _with_fetch(provider, monkeypatch, track, [_info(320)])
+    monkeypatch.setattr(ym, "_http_download", None)
+    with pytest.raises(ym.ProviderError, match="20 минут"):
+        await provider.download(_URL, str(tmp_path))
+
+
+def test_file_name_fits_the_disk_in_any_script() -> None:
+    probe = YandexMusicProvider()._to_probe(_track(title="曲" * 200), [])
+    name = ym._safe_filename(probe, "mp3")
+    assert len(name.encode()) < 255 and name.endswith(".mp3")

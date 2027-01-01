@@ -178,3 +178,35 @@ async def test_mp3_without_id3_header_gets_tags_and_cover(
     assert str(tags["TPE1"]) == "Платина"
     assert tags.getall("APIC")[0].data == cover_bytes
     assert final_path.read_bytes().endswith(audio * 4), "звук испорчен"
+
+
+async def test_ready_job_is_not_downloaded_again(
+    orchestrator_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+    real = _FakeProvider.download
+
+    async def counted(self, url, dest_dir, **kwargs):
+        calls.append(url)
+        return await real(self, url, dest_dir, **kwargs)
+
+    monkeypatch.setattr(_FakeProvider, "download", counted)
+    with session_scope() as s:
+        s.add(
+            Job(
+                id="twice",
+                provider="soundcloud",
+                url="http://example.com/z",
+                fingerprint="twice",
+                status=JobStatus.queued.value,
+                options=DownloadOptions().model_dump(),
+            )
+        )
+    await process_job("twice")
+    await process_job("twice")
+    assert len(calls) == 1
+
+    for file in (orchestrator_env.storage_dir / "jobs/twice/final").iterdir():
+        file.unlink()
+    await process_job("twice")
+    assert len(calls) == 2

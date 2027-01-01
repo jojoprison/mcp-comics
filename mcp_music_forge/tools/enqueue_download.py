@@ -3,15 +3,18 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from pydantic import BaseModel, Field
 
 from core.domain.job import Job, JobStatus
 from core.infra.db import session_scope
+from core.services.download_orchestrator import mark_failed
 from core.services.provider_registry import detect_provider
 from core.services.queue import enqueue_download_job
 from core.settings import get_settings
 from mcp_music_forge.mcp_app import mcp
+from storage.local_fs import final_audio
 
 
 class EnqueueOptions(BaseModel):
@@ -28,6 +31,17 @@ class EnqueueOptions(BaseModel):
 class EnqueueResult(BaseModel):
     job_id: str
     status: JobStatus
+
+
+def _canonical(url: str) -> str:
+    """Без меток «кто поделился»: иначе у каждого человека своя джоба."""
+    parts = urlsplit(url)
+    query = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if k not in ("si", "feature") and not k.startswith("utm_")
+    ]
+    return parts._replace(query=urlencode(query), fragment="").geturl()
 
 
 def _fingerprint(url: str, opts: EnqueueOptions) -> str:
@@ -50,6 +64,9 @@ async def enqueue_download(
     provider = detect_provider(url)
     if not provider:
         raise ValueError("No provider can handle this URL")
+    # 🛑 Качаем тот же адрес, по которому узнаём повтор. Иначе ссылка с
+    # хитрым хвостом подложила бы чужой файл всем, кто пришлёт обычную.
+    url = _canonical(url)
 
     fp = _fingerprint(url, options)
 
@@ -59,6 +76,14 @@ async def enqueue_download(
         existing = s.query(Job).filter_by(fingerprint=fp).first()
         if existing:
             job_id = existing.id
+            # Иначе человек сразу увидел бы ошибку прошлой попытки, а новый
+            # файл ему никто бы не отдал.
+            if existing.status == JobStatus.failed.value or (
+                existing.status == JobStatus.succeeded.value
+                and final_audio(job_id) is None
+            ):
+                existing.status = JobStatus.queued.value
+                existing.error = None
             status = JobStatus(existing.status)
         else:
             job_id = uuid.uuid4().hex
@@ -73,5 +98,10 @@ async def enqueue_download(
             s.add(job)
             status = JobStatus.queued
     # enqueue outside session
-    await enqueue_download_job(job_id)
+    try:
+        await enqueue_download_job(job_id)
+    except Exception:
+        # Из «в очереди» досыл её не заберёт, и ждущие остались бы без файла.
+        mark_failed(job_id, "Очередь недоступна. Попробуй чуть позже.")
+        raise
     return EnqueueResult(job_id=job_id, status=status)

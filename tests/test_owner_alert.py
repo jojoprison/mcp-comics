@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -12,11 +13,13 @@ from core.errors import (
     BotCheckError,
     MediaUnavailableError,
     ProviderError,
+    TemporaryProviderError,
     TrackAuthRequiredError,
 )
 from core.infra.db import create_db_and_tables, session_scope
 from core.services import download_orchestrator, owner_alert
 from core.settings import AppSettings, get_settings
+from providers.youtube.adapter import YouTubeProvider
 from workers import tasks
 
 
@@ -143,3 +146,68 @@ def test_empty_owner_means_nobody(monkeypatch: pytest.MonkeyPatch) -> None:
     assert AppSettings().owner_chat_id is None
     monkeypatch.setenv("OWNER_CHAT_ID", "42")
     assert AppSettings().owner_chat_id == 42
+
+
+@pytest.fixture
+def cookies(tmp_path: Path) -> Path:
+    path = tmp_path / "cookies.txt"
+    path.write_text("# Netscape HTTP Cookie File\n")
+    get_settings().youtube_cookie_file = path
+    return path
+
+
+def _youtube_answers(
+    monkeypatch: pytest.MonkeyPatch, error: Exception | None
+) -> list[tuple[str, dict[str, Any]]]:
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def fake_run(
+        self: object, url: str, download: bool, opts: dict[str, Any]
+    ) -> dict[str, Any]:
+        calls.append((url, opts))
+        if error:
+            raise error
+        return {"id": "WL"}
+
+    monkeypatch.setattr(YouTubeProvider, "_run_ytdlp", fake_run)
+    return calls
+
+
+async def test_live_login_is_silent(
+    sent: list[tuple[int, str]], cookies: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _youtube_answers(monkeypatch, None)
+    await tasks.check_youtube_login(None)
+    assert sent == []
+    # Проверка обязана идти со входом, иначе она проверяет не его.
+    assert len(calls) == 1 and "list=WL" in calls[0][0]
+    assert calls[0][1]["cookiefile"]
+
+
+async def test_dead_login_is_reported_every_week(
+    sent: list[tuple[int, str]], cookies: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _youtube_answers(
+        monkeypatch,
+        TemporaryProviderError("x", technical="The playlist does not exist"),
+    )
+    for _ in range(2):
+        await tasks.check_youtube_login(None)
+    assert len(sent) == 2
+    assert sent[0][0] == 42 and "does not exist" in sent[0][1]
+
+
+async def test_missing_cookie_file_is_reported(
+    sent: list[tuple[int, str]], cookies: Path
+) -> None:
+    cookies.unlink()
+    await tasks.check_youtube_login(None)
+    assert len(sent) == 1
+
+
+async def test_login_not_configured_is_silent(
+    sent: list[tuple[int, str]],
+) -> None:
+    get_settings().youtube_cookie_file = None
+    await tasks.check_youtube_login(None)
+    assert sent == []

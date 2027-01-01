@@ -25,6 +25,11 @@ from providers.ytdlp_base import classify_ytdlp_error
 @pytest.mark.parametrize(
     ("message", "expected"),
     [
+        (
+            "ERROR: [youtube] abc: This live stream recording is not "
+            "available.",
+            MediaUnavailableError,
+        ),
         # 🛑 Именно в этой форме yt-dlp и печатает — с ТИПОГРАФСКИМ
         # апострофом. Матч по ASCII-апострофу не сработал бы, и самая
         # частая ошибка уехала бы в «неизвестные».

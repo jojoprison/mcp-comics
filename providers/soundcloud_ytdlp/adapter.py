@@ -27,7 +27,10 @@ class SoundCloudYtDlpProvider(YtDlpProvider):
         # extract_flat: длительность есть уже в выдаче, а полный разбор
         # каждого трека падал бы целиком на одном закрытом.
         info = await self._extract_info(
-            f"scsearch10:{query}", download=False, extract_flat=True
+            f"scsearch10:{query}",
+            download=False,
+            extract_flat=True,
+            playlist_items=None,
         )
         return [
             {
@@ -41,6 +44,7 @@ class SoundCloudYtDlpProvider(YtDlpProvider):
 
     async def probe(self, url: str) -> ProbeResult:
         info = await self._extract_info(url, download=False)
+        self._require_single_track(info)
         # Трек по подписке SoundCloud отдаёт 30-секундным отрывком и выдаёт
         # его за обычный формат: без проверки пользователь получил бы огрызок.
         if "preview" in str(info.get("format_id")):
@@ -90,7 +94,7 @@ class SoundCloudYtDlpProvider(YtDlpProvider):
                 probe.reason_if_denied or "Track not allowed for download"
             )
 
-        outtmpl = str(Path(dest_dir) / "%(title)s.%(ext)s")
+        outtmpl = str(Path(dest_dir) / "%(title).180B.%(ext)s")
         info = await self._extract_info(url, download=True, outtmpl=outtmpl)
 
         return self._downloaded_path(info, dest_dir), probe

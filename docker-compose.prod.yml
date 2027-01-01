@@ -1,9 +1,16 @@
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   api:
     build:
       context: .
       dockerfile: Dockerfile.api
     restart: unless-stopped
+    logging: *logging
     network_mode: host
     env_file: .env.prod
     environment:
@@ -29,6 +36,7 @@ services:
       context: .
       dockerfile: Dockerfile.api
     restart: unless-stopped
+    logging: *logging
     network_mode: host
     env_file: .env.prod
     environment:
@@ -53,6 +61,7 @@ services:
     image: brainicism/bgutil-ytdlp-pot-provider:2.0.2
     command: ["--host", "127.0.0.1"]
     restart: unless-stopped
+    logging: *logging
     network_mode: host
     init: true
     deploy:

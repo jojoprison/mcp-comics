@@ -2,25 +2,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from sqlmodel import col
+from sqlmodel import and_, col, func, or_
 
-from core.domain.delivery import Delivery
+from core.domain.delivery import MAX_ATTEMPTS, Delivery
 from core.domain.job import Job, JobStatus
 from core.infra.db import session_scope
-from core.services.download_orchestrator import process_job
+from core.services.download_orchestrator import mark_failed, process_job
 from core.services.telegram_delivery import send_audio_reply
-from core.settings import get_settings
+from storage.local_fs import final_audio
 
 _log = logging.getLogger(__name__)
 
-# Потолок повторов на одного ждущего. Без него досыл превращается в вечный
-# долбёж площадки с адреса, который она и так считает подозрительным.
-MAX_ATTEMPTS = 8
-
-_AUDIO_EXTENSIONS = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus"}
+# Столько готовый файл считается делом бота: он отправляет его сам.
+_BOT_HEAD_START = timedelta(minutes=10)
 
 _REDELIVERY_CAPTION = (
     "✅ Готово — файл, который не доехал в прошлый раз. Извини за задержку."
@@ -61,13 +58,27 @@ def register_delivery(
         return row.id
 
 
-def pending_job_ids() -> list[str]:
-    """Джобы, которые кто-то ждёт, а они упали.
+def deliveries_last_day(chat_id: int) -> int:
+    since = datetime.now() - timedelta(days=1)
+    with session_scope() as s:
+        return (
+            s.query(Delivery)
+            .filter(
+                col(Delivery.chat_id) == chat_id,
+                col(Delivery.created_at) > since,
+            )
+            .count()
+        )
 
-    Успешный обычный путь сюда не попадает по построению: бот отдал файл
-    сразу, джоба осталась `succeeded`. Поэтому отдельная отметка «бот уже
-    отправил» не нужна — её роль играет статус самой джобы.
+
+def pending_job_ids() -> list[str]:
+    """Джобы, которых кто-то ждёт: упавшие и готовые, но не отданные.
+
+    Готовый файл бот обычно отдаёт сам и ставит `delivered_at`. Не отдал —
+    значит, api перезапустили, Telegram ответил ошибкой или очередь была
+    длиннее, чем бот готов ждать. Первыми идут те, кого пробовали реже.
     """
+    settled = datetime.now() - _BOT_HEAD_START
     with session_scope() as s:
         rows = (
             s.query(col(Delivery.job_id))
@@ -75,28 +86,20 @@ def pending_job_ids() -> list[str]:
             .filter(
                 col(Delivery.delivered_at).is_(None),
                 col(Delivery.attempts) < MAX_ATTEMPTS,
-                col(Job.status) == JobStatus.failed.value,
+                or_(
+                    col(Job.status) == JobStatus.failed.value,
+                    and_(
+                        col(Job.status) == JobStatus.succeeded.value,
+                        col(Job.updated_at) < settled,
+                        col(Delivery.created_at) < settled,
+                    ),
+                ),
             )
-            .distinct()
+            .group_by(col(Delivery.job_id))
+            .order_by(func.min(Delivery.attempts))
             .all()
         )
     return [r[0] for r in rows]
-
-
-def _audio_file(job_id: str) -> Path | None:
-    final_dir = get_settings().storage_dir / "jobs" / job_id / "final"
-    if not final_dir.is_dir():
-        return None
-
-    files = [
-        f
-        for f in final_dir.iterdir()
-        if f.is_file() and not f.name.startswith(".")
-    ]
-    audio = [f for f in files if f.suffix.lower() in _AUDIO_EXTENSIONS]
-    if audio:
-        return audio[0]
-    return files[0] if files else None
 
 
 async def redeliver_pending() -> int:
@@ -109,18 +112,30 @@ async def redeliver_pending() -> int:
     Возвращает число фактически отправленных файлов.
     """
     delivered = 0
+    # Площадка лежит — остальные её ссылки в этот час не трогаем: они заняли
+    # бы единственный воркер и лишний раз постучались бы с нашего адреса.
+    down: set[str] = set()
 
     for job_id in pending_job_ids():
+        with session_scope() as s:
+            job = s.get(Job, job_id)
+            if job is None or (
+                job.status == JobStatus.failed.value and job.provider in down
+            ):
+                continue
+            provider = job.provider
+
         try:
             await process_job(job_id)
         except asyncio.CancelledError:
             # Cron снят по таймауту. Без этого джоба осталась бы «выполняется»
             # и в следующую выборку ждущих уже не попала бы.
-            _mark_job_failed(job_id, "Досыл прерван: загрузка шла долго.")
+            mark_failed(job_id, "Досыл прерван: загрузка шла долго.")
             _bump_attempts(job_id, "redelivery cancelled")
             raise
         except Exception as exc:  # noqa: BLE001 - повтор не должен ронять цикл
             _log.warning("redelivery: job %s still failing: %s", job_id, exc)
+            mark_failed(job_id, "Не получилось обработать файл.")
 
         with session_scope() as s:
             job = s.get(Job, job_id)
@@ -131,9 +146,11 @@ async def redeliver_pending() -> int:
 
         if status != JobStatus.succeeded.value:
             _bump_attempts(job_id, "job still failing")
+            if job_id in pending_job_ids():
+                down.add(provider)
             continue
 
-        path = _audio_file(job_id)
+        path = final_audio(job_id)
         if path is None:
             # 🛑 Не помечать доставленным: статус успешный, а файла нет
             # (каталог могли почистить). Отметка здесь потеряла бы человека
@@ -173,7 +190,7 @@ async def _send_to_waiters(
             _mark_error(delivery_id, str(exc))
             continue
 
-        _mark_delivered(delivery_id)
+        mark_delivered(delivery_id)
         sent += 1
 
     return sent
@@ -193,15 +210,6 @@ def _waiters_of(job_id: str) -> list[tuple[str, int, int | None]]:
         return [(r.id, r.chat_id, r.message_id) for r in rows]
 
 
-def _mark_job_failed(job_id: str, error: str) -> None:
-    with session_scope() as s:
-        job = s.get(Job, job_id)
-        if job:
-            job.status = JobStatus.failed.value
-            job.error = error
-            s.add(job)
-
-
 def _bump_attempts(job_id: str, reason: str) -> None:
     with session_scope() as s:
         rows = (
@@ -218,7 +226,7 @@ def _bump_attempts(job_id: str, reason: str) -> None:
             s.add(row)
 
 
-def _mark_delivered(delivery_id: str) -> None:
+def mark_delivered(delivery_id: str) -> None:
     with session_scope() as s:
         row = s.get(Delivery, delivery_id)
         if row:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from typing import cast
+from typing import Any, cast
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,6 +25,21 @@ from mcp_music_forge.tools.get_job_status import (
     GetJobStatusResult,
     get_job_status,
 )
+from storage.local_fs import final_audio
+
+
+async def _keep_polling(dispatcher: Any, tg_bot: Any) -> None:
+    """Упавший опрос Telegram поднимаем сами.
+
+    Без этого api остаётся живым и здоровым на вид, а бот молчит, пока
+    кто-нибудь не перезапустит контейнер.
+    """
+    while True:
+        try:
+            await dispatcher.start_polling(tg_bot, handle_signals=False)
+        except Exception:
+            logging.getLogger(__name__).exception("Telegram polling stopped")
+        await asyncio.sleep(30)
 
 
 @asynccontextmanager
@@ -75,7 +90,7 @@ async def lifespan(app: FastAPI):
                 token=settings.telegram_bot_token,
                 default=DefaultBotProperties(parse_mode=ParseMode.HTML),
             )
-            bot_task = asyncio.create_task(bot_dp.start_polling(tg_bot))
+            bot_task = asyncio.create_task(_keep_polling(bot_dp, tg_bot))
             logging.getLogger(__name__).info(
                 "Telegram bot started inline with API"
             )
@@ -284,47 +299,7 @@ async def download_job_artifact(job_id: str):
     """
     Download the final artifact for a job.
     """
-    settings = get_settings()
-    final_dir = settings.storage_dir / "jobs" / job_id / "final"
-    if not final_dir.exists():
-        raise HTTPException(status_code=404, detail="Job files not found")
-
-    # Find first file
-    # Prioritize audio files
-    audio_extensions = {
-        ".mp3",
-        ".wav",
-        ".flac",
-        ".m4a",
-        ".aac",
-        ".ogg",
-        ".opus",
-    }
-    files = [
-        f
-        for f in final_dir.iterdir()
-        if f.is_file() and not f.name.startswith(".")
-    ]
-
-    audio_files = [f for f in files if f.suffix.lower() in audio_extensions]
-
-    if audio_files:
-        file_to_serve = audio_files[0]
-    else:
-        # Fallback: try to find anything that is NOT an image or json
-        other_files = [
-            f
-            for f in files
-            if f.suffix.lower()
-            not in {".jpg", ".jpeg", ".png", ".webp", ".json"}
-        ]
-        if other_files:
-            file_to_serve = other_files[0]
-        elif files:
-            # Last resort: serve whatever is there (e.g. just an image
-            # if download failed partially)
-            file_to_serve = files[0]
-        else:
-            raise HTTPException(status_code=404, detail="No artifacts found")
-
-    return FileResponse(file_to_serve, filename=file_to_serve.name)
+    audio = final_audio(job_id)
+    if audio is None:
+        raise HTTPException(status_code=404, detail="No artifacts found")
+    return FileResponse(audio, filename=audio.name)

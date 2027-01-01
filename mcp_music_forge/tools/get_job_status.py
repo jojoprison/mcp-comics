@@ -29,10 +29,9 @@ def _gather_artifacts(job_id: str, storage: StoragePort) -> list[ArtifactDTO]:
             ArtifactKind.final if "/final/" in str(p) else ArtifactKind.original
         )
         # Compute sha256
-        h = hashlib.sha256()
         try:
-            h.update(p.read_bytes())
-            sha = h.hexdigest()
+            with p.open("rb") as f:
+                sha = hashlib.file_digest(f, "sha256").hexdigest()
         except Exception:
             sha = ""
         # Build resource URI matching resource templates
@@ -61,7 +60,12 @@ async def get_job_status(job_id: str) -> GetJobStatusResult:
         if not job:
             raise ValueError("Job not found")
         storage = LocalStorage()
-        artifacts = _gather_artifacts(job_id, storage)
+        # До конца загрузки на диске лежит недокачанный кусок.
+        artifacts = (
+            _gather_artifacts(job_id, storage)
+            if job.status == JobStatus.succeeded.value
+            else []
+        )
         return GetJobStatusResult(
             id=job.id,
             status=JobStatus(job.status),

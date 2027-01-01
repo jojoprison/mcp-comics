@@ -9,7 +9,9 @@ from core.errors import (
     AuthRequiredError,
     BotCheckError,
     MediaUnavailableError,
+    ProviderError,
     TemporaryProviderError,
+    TrackAuthRequiredError,
 )
 from core.settings import get_settings
 from providers.soundcloud_ytdlp.adapter import SoundCloudYtDlpProvider
@@ -247,3 +249,103 @@ async def test_youtube_uses_cookies_only_when_login_can_help(
     assert [bool(c.get("cookiefile")) for c in calls] == expected_cookies
     # Токен bgutil ломал файл ошибкой 403: без входа его не запрашиваем.
     assert calls[0]["extractor_args"]["youtube"]["fetch_pot"] == ["never"]
+
+
+@pytest.mark.parametrize(
+    ("url", "ok"),
+    [
+        ("https://music.youtube.com/watch?v=x", True),
+        ("https://m.youtube.com/watch?v=x", True),
+        ("http://127.0.0.1:8033/admin?youtube.com", False),
+        ("https://youtube.com.evil.test/x", False),
+        ("https://evil.test/youtu.be/x.mp3", False),
+        ("http://127.0.0.1\\@youtube.com/x", False),
+        ("https://[youtube.com", False),
+    ],
+)
+def test_only_real_youtube_hosts_are_accepted(url: str, ok: bool) -> None:
+    assert YouTubeProvider().can_handle(url) is ok
+
+
+def test_soundcloud_short_links_are_accepted() -> None:
+    assert SoundCloudYtDlpProvider().can_handle("https://on.soundcloud.com/x")
+
+
+def test_youtube_never_uses_the_generic_extractor() -> None:
+    from yt_dlp import YoutubeDL
+
+    opts = YouTubeProvider()._build_opts(None)
+    loaded = YoutubeDL({**opts, "remote_components": []})._ies
+    assert "Youtube" in loaded and "YoutubeTab" in loaded
+    assert "Generic" not in loaded
+
+
+@pytest.mark.parametrize("provider", [YouTubeProvider, SoundCloudYtDlpProvider])
+@pytest.mark.parametrize(
+    ("info", "text"),
+    [
+        ({"_type": "playlist", "entries": []}, "один трек"),
+        ({"is_live": True}, "эфир"),
+        ({"live_status": "post_live"}, "эфир"),
+        ({"duration": 1201}, "20 минут"),
+    ],
+)
+async def test_unfit_links_are_refused_before_download(
+    provider: type[YouTubeProvider],
+    info: dict[str, Any],
+    text: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    downloads: list[bool] = []
+
+    async def fake_run(
+        self: object, url: str, download: bool, opts: dict[str, Any]
+    ) -> dict[str, Any]:
+        downloads.append(download)
+        return info
+
+    monkeypatch.setattr(provider, "_run_ytdlp", fake_run)
+    with pytest.raises(ProviderError, match=text) as caught:
+        await provider().download("u", str(tmp_path), respect_tou=False)
+    assert downloads == [False]
+    assert caught.value.retryable is False
+
+
+async def test_youtube_login_is_rationed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from core.errors import BotCheckError
+    from providers.youtube import adapter
+
+    cookies = tmp_path / "c.txt"
+    cookies.write_text("x")
+    monkeypatch.setenv("YOUTUBE_COOKIE_FILE", str(cookies))
+    adapter._logins.clear()
+    with_login: list[bool] = []
+
+    async def fake_run(
+        self: object, url: str, download: bool, opts: dict[str, Any]
+    ) -> dict[str, Any]:
+        with_login.append(bool(opts.get("cookiefile")))
+        raise BotCheckError("x")
+
+    monkeypatch.setattr(YouTubeProvider, "_run_ytdlp", fake_run)
+    for _ in range(adapter._LOGINS_PER_HOUR + 3):
+        with pytest.raises(BotCheckError):
+            await YouTubeProvider()._extract_info("u", False)
+    assert sum(with_login) == adapter._LOGINS_PER_HOUR
+    adapter._logins.clear()
+
+
+@pytest.mark.parametrize(
+    ("technical", "helps"),
+    [("Sign in to confirm your age", True), ("Private video", False)],
+)
+def test_login_is_spent_only_where_it_helps(
+    technical: str, helps: bool
+) -> None:
+    from providers.youtube.adapter import _login_can_help
+
+    exc = TrackAuthRequiredError("x", technical=technical)
+    assert _login_can_help(exc) is helps

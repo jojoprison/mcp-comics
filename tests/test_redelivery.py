@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -186,7 +186,7 @@ async def test_successful_retry_sends_to_every_waiter(
     monkeypatch.setattr(redelivery, "process_job", _fake_process)
     monkeypatch.setattr(redelivery, "send_audio_reply", _fake_send)
     monkeypatch.setattr(
-        redelivery, "_audio_file", lambda job_id: tmp_path / "x.mp3"
+        redelivery, "final_audio", lambda job_id: tmp_path / "x.mp3"
     )
 
     delivered = await redelivery.redeliver_pending()
@@ -273,7 +273,7 @@ async def test_missing_file_does_not_mark_as_delivered(
 
     monkeypatch.setattr(redelivery, "process_job", _fake_process)
     monkeypatch.setattr(redelivery, "send_audio_reply", _fake_send)
-    monkeypatch.setattr(redelivery, "_audio_file", lambda job_id: None)
+    monkeypatch.setattr(redelivery, "final_audio", lambda job_id: None)
 
     delivered = await redelivery.redeliver_pending()
 
@@ -310,7 +310,7 @@ async def test_send_failure_of_one_does_not_block_others(
     monkeypatch.setattr(redelivery, "process_job", _fake_process)
     monkeypatch.setattr(redelivery, "send_audio_reply", _fake_send)
     monkeypatch.setattr(
-        redelivery, "_audio_file", lambda job_id: tmp_path / "x.mp3"
+        redelivery, "final_audio", lambda job_id: tmp_path / "x.mp3"
     )
 
     delivered = await redelivery.redeliver_pending()
@@ -321,3 +321,81 @@ async def test_send_failure_of_one_does_not_block_others(
         assert rows[1].delivered_at is None
         assert rows[1].last_error
         assert rows[2].delivered_at is not None
+
+
+def _age(job_id: str, minutes: int) -> None:
+    stamp = datetime.now() - timedelta(minutes=minutes)
+    with session_scope() as s:
+        s.query(Job).filter_by(id=job_id).update({"updated_at": stamp})
+        s.query(Delivery).filter_by(job_id=job_id).update({"created_at": stamp})
+
+
+def test_pending_includes_ready_file_the_bot_never_sent() -> None:
+    _job("lost", JobStatus.succeeded.value)
+    _delivery("lost")
+    _job("sent", JobStatus.succeeded.value)
+    _delivery("sent", delivered=True)
+    _age("lost", 11)
+    _age("sent", 11)
+    assert redelivery.pending_job_ids() == ["lost"]
+    # Ссылку только что прислали снова: этим ещё занят бот.
+    with session_scope() as s:
+        s.query(Delivery).filter_by(job_id="lost").update(
+            {"created_at": datetime.now()}
+        )
+    assert redelivery.pending_job_ids() == []
+
+
+def test_job_update_moves_updated_at() -> None:
+    _job("j", JobStatus.queued.value)
+    _age("j", 60)
+    with session_scope() as s:
+        s.get(Job, "j").status = JobStatus.succeeded.value
+    with session_scope() as s:
+        age = datetime.now() - s.get(Job, "j").updated_at
+    assert age < timedelta(minutes=1)
+
+
+async def test_dead_platform_is_tried_once_an_hour(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for name, attempts in (("old", 3), ("new", 0)):
+        _job(name, JobStatus.failed.value)
+        _delivery(name, attempts=attempts)
+    _job("ready", JobStatus.succeeded.value)
+    _delivery("ready", attempts=4)
+    _age("ready", 11)
+    tried: list[str] = []
+    sent: list[int] = []
+
+    async def still_down(job_id: str) -> None:
+        tried.append(job_id)
+        if job_id != "ready":
+            raise RuntimeError("down")
+
+    async def fake_send(**kwargs: object) -> None:
+        sent.append(1)
+
+    monkeypatch.setattr(redelivery, "process_job", still_down)
+    monkeypatch.setattr(redelivery, "send_audio_reply", fake_send)
+    monkeypatch.setattr(redelivery, "final_audio", lambda _: tmp_path / "x")
+    await redelivery.redeliver_pending()
+    # Первым — кого пробовали реже; готовый файл уходит и при лежащей площадке.
+    assert tried == ["new", "ready"]
+    assert sent == [1]
+
+
+async def test_crash_in_redelivery_keeps_the_waiter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _job("j", JobStatus.failed.value)
+    _delivery("j")
+
+    async def crash(job_id: str) -> None:
+        with session_scope() as s:
+            s.get(Job, job_id).status = JobStatus.running.value
+        raise RuntimeError("ffmpeg")
+
+    monkeypatch.setattr(redelivery, "process_job", crash)
+    await redelivery.redeliver_pending()
+    assert redelivery.pending_job_ids() == ["j"]

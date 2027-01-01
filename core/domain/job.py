@@ -60,7 +60,10 @@ class Job(SQLModel, table=True):
     artwork_url: str | None = None
 
     created_at: datetime = SQLField(default_factory=datetime.now)
-    updated_at: datetime = SQLField(default_factory=datetime.now)
+    updated_at: datetime = SQLField(
+        default_factory=datetime.now,
+        sa_column_kwargs={"onupdate": datetime.now},
+    )
 
     def __str__(self) -> str:
         return f"({self.id}) {self.title or self.url}"

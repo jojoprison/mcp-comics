@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 
 import httpx
+from sqlmodel import col
 from tenacity import (
     AsyncRetrying,
     retry_if_exception,
@@ -12,18 +13,19 @@ from tenacity import (
 )
 
 import transcoder.ffmpeg_cli as ffmpeg_cli
+from core.domain.delivery import MAX_ATTEMPTS, Delivery
 from core.domain.job import DownloadOptions, Job, JobStatus
 from core.errors import ProviderError
 from core.infra.db import session_scope
 from core.services import provider_registry
-from core.services.owner_alert import alert_owner
-from storage.local_fs import LocalStorage
+from core.services.owner_alert import alert_owner, is_our_problem
+from storage.local_fs import LocalStorage, final_audio
 
 _log = logging.getLogger(__name__)
 
 # Вынесено в модуль, чтобы тест мог убрать паузы: с настоящими окнами
 # проверка ретраев ждала бы полторы минуты и её бы просто не написали.
-_RETRY_ATTEMPTS = 3
+_RETRY_ATTEMPTS = 2
 _RETRY_WAIT = wait_exponential(multiplier=30, min=30, max=120)
 
 
@@ -58,6 +60,10 @@ async def process_job(job_id: str) -> None:
         job = s.get(Job, job_id)
         if not job:
             return
+        # Ту же ссылку прислали ещё раз, пока джоба ждала очереди. Качать
+        # заново незачем, и файл в эту минуту может уходить человеку.
+        if job.status == JobStatus.succeeded.value and final_audio(job_id):
+            return
         job.status = JobStatus.running.value
         # Джобы дедуплицируются по фингерпринту, поэтому сюда попадает и та,
         # что уже падала. Её ошибка описывает прошлую попытку, а не эту —
@@ -69,7 +75,7 @@ async def process_job(job_id: str) -> None:
 
     provider = provider_registry.detect_provider(url)
     if not provider:
-        _mark_failed(job_id, "No provider available")
+        mark_failed(job_id, "No provider available", final=True)
         return
 
     # Resolve options
@@ -96,11 +102,11 @@ async def process_job(job_id: str) -> None:
     except ProviderError as e:
         # Пользователю — человеческий текст, в лог — формулировку yt-dlp.
         _log.warning("job %s failed: %s", job_id, e.technical)
-        _mark_failed(job_id, e.user_message)
+        mark_failed(job_id, e.user_message, final=not is_our_problem(e))
         await alert_owner(job_id, e)
         return
     except PermissionError as e:
-        _mark_failed(job_id, str(e))
+        mark_failed(job_id, str(e), final=True)
         return
 
     # Update metadata
@@ -121,13 +127,19 @@ async def process_job(job_id: str) -> None:
             s.add(j)
 
 
-def _mark_failed(job_id: str, error: str) -> None:
+def mark_failed(job_id: str, error: str, *, final: bool = False) -> None:
+    """final — повтор не поможет, и досыл за эту джобу не берётся."""
     with session_scope() as s:
         job = s.get(Job, job_id)
         if job:
             job.status = JobStatus.failed.value
             job.error = error
             s.add(job)
+        if final:
+            s.query(Delivery).filter(
+                col(Delivery.job_id) == job_id,
+                col(Delivery.delivered_at).is_(None),
+            ).update({"attempts": MAX_ATTEMPTS})
 
 
 def _update_job_metadata(job_id: str, probe) -> None:

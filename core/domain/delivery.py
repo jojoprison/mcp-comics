@@ -6,6 +6,10 @@ from datetime import datetime
 from sqlmodel import Field as SQLField
 from sqlmodel import SQLModel
 
+# Потолок повторов на одного ждущего. Без него досыл превращается в вечный
+# долбёж площадки с адреса, который она и так считает подозрительным.
+MAX_ATTEMPTS = 8
+
 
 class Delivery(SQLModel, table=True):
     """Кому отдать результат джобы.

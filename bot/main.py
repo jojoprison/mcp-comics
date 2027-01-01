@@ -3,26 +3,35 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import re
+from collections import Counter
+from contextlib import suppress
 
-import httpx
-from aiogram import Bot, Dispatcher
-from aiogram.client.default import DefaultBotProperties
-from aiogram.enums import ParseMode
+from aiogram import Dispatcher
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import CommandStart
 from aiogram.types import FSInputFile, Message
 
-from core.logging import configure_logging
+from core.domain.job import Job, JobStatus
+from core.infra.db import session_scope
 from core.services.provider_registry import detect_provider
-from core.services.redelivery import register_delivery
-from core.settings import get_settings
+from core.services.redelivery import (
+    deliveries_last_day,
+    mark_delivered,
+    register_delivery,
+)
+from mcp_music_forge.tools.enqueue_download import enqueue_download
+from storage.local_fs import final_audio
 
-# Configure logging
-configure_logging(logging.INFO)
 logger = logging.getLogger(__name__)
 
-settings = get_settings()
-
 dp = Dispatcher()
+
+_POLL_SECONDS = 3
+_POLLS = 1200  # час ожидания
+_MAX_ACTIVE = 5
+_DAILY_LIMIT = 50
+_active: Counter[int] = Counter()
 
 
 def is_valid_url(text: str) -> bool:
@@ -39,107 +48,64 @@ def is_valid_url(text: str) -> bool:
     return detect_provider(text) is not None
 
 
-async def monitor_job(message: Message, job_id: str, api_base: str):
-    """Poll API for job status and send file when done."""
+async def _edit(status_msg: Message, text: str) -> None:
+    """Статус могли удалить, и отдаче файла это мешать не должно."""
+    with suppress(TelegramAPIError):
+        await status_msg.edit_text(text)
+
+
+async def monitor_job(message: Message, job_id: str, delivery_id: str) -> None:
+    """Ждёт джобу и отдаёт файл. Чего не отдал сам, дошлёт воркер."""
     status_msg = await message.answer(
         f"⏳ Job <code>{job_id}</code> queued. Waiting for result...",
         disable_notification=True,
     )
 
-    # Poll for result
-    # Max wait time: 5 minutes (100 * 3s = 300s)
-    for _ in range(100):
-        try:
-            async with httpx.AsyncClient() as client:
-                resp = await client.get(f"{api_base}/jobs/{job_id}")
-                if resp.status_code != 200:
-                    await asyncio.sleep(3)
-                    continue
+    for _ in range(_POLLS):
+        with session_scope() as s:
+            job = s.get(Job, job_id)
+        if job and job.status == JobStatus.failed.value:
+            error = html.escape(job.error or "Unknown error")
+            await _edit(status_msg, f"❌ Job failed: {error}")
+            return
+        if job and job.status == JobStatus.succeeded.value:
+            await _send_file(message, status_msg, job, delivery_id)
+            return
+        await asyncio.sleep(_POLL_SECONDS)
 
-                data = resp.json()
-                status = data.get("status")
+    await _edit(
+        status_msg, "⏳ Очередь длинная. Пришлю файл сам, когда он будет готов."
+    )
 
-                if status == "succeeded":
-                    await status_msg.edit_text(
-                        "⬇️ Downloading finished! Uploading to Telegram..."
-                    )
 
-                    # Locate file on disk (shared volume)
-                    storage_dir = settings.storage_dir
-                    final_dir = storage_dir / "jobs" / job_id / "final"
+async def _send_file(
+    message: Message, status_msg: Message, job: Job, delivery_id: str
+) -> None:
+    path = final_audio(job.id)
+    if path is None:
+        await _edit(status_msg, "❌ Файл не найден. Пришли ссылку ещё раз.")
+        return
 
-                    if not final_dir.exists():
-                        await status_msg.edit_text(
-                            "❌ Job succeeded, but file directory not found."
-                        )
-                        return
+    await _edit(status_msg, "⬇️ Downloading finished! Uploading to Telegram...")
+    try:
+        await message.answer_audio(
+            FSInputFile(path=path),
+            title=job.title,
+            performer=job.artist,
+            duration=job.duration,
+            caption=f"✅ Done! {html.escape(job.title or '')}",
+        )
+    except TelegramAPIError as exc:
+        logger.error("Error sending file: %s", exc)
+        await _edit(
+            status_msg,
+            "❌ Telegram не принял файл. Попробую ещё раз в течение часа.",
+        )
+        return
 
-                    # Find audio file
-                    audio_extensions = {
-                        ".mp3",
-                        ".wav",
-                        ".flac",
-                        ".m4a",
-                        ".aac",
-                        ".ogg",
-                        ".opus",
-                    }
-                    files = [
-                        f
-                        for f in final_dir.iterdir()
-                        if f.is_file() and not f.name.startswith(".")
-                    ]
-                    audio_files = [
-                        f for f in files if f.suffix.lower() in audio_extensions
-                    ]
-
-                    file_to_send = (
-                        audio_files[0]
-                        if audio_files
-                        else (files[0] if files else None)
-                    )
-
-                    if file_to_send:
-                        try:
-                            audio = FSInputFile(path=file_to_send)
-                            # Use title and artist from job data if available
-                            title = data.get("title")
-                            artist = data.get("artist")
-                            duration = data.get("duration")
-
-                            await message.answer_audio(
-                                audio,
-                                title=title,
-                                performer=artist,
-                                duration=duration,
-                                caption=f"✅ Done! {title or ''}",
-                            )
-                            await status_msg.delete()
-                        except Exception as send_err:
-                            logger.error(f"Error sending file: {send_err}")
-                            reason = html.escape(str(send_err))
-                            await status_msg.edit_text(
-                                f"❌ Error sending file: {reason}"
-                            )
-                    else:
-                        await status_msg.edit_text(
-                            "❌ Job succeeded, but no file found to send."
-                        )
-                    return
-
-                elif status == "failed":
-                    error = html.escape(data.get("error", "Unknown error"))
-                    await status_msg.edit_text(f"❌ Job failed: {error}")
-                    return
-
-                # If queued or processing, wait
-                await asyncio.sleep(3)
-
-        except Exception as e:
-            logger.error(f"Polling error: {e}")
-            await asyncio.sleep(3)
-
-    await status_msg.edit_text("❌ Timeout waiting for job completion.")
+    mark_delivered(delivery_id)
+    with suppress(TelegramAPIError):
+        await status_msg.delete()
 
 
 @dp.message(CommandStart())
@@ -154,85 +120,43 @@ async def command_start_handler(message: Message) -> None:
 
 @dp.message()
 async def handle_message(message: Message) -> None:
-    text = message.text
-
-    if not text:
+    found = re.search(r"https?://\S+", message.text or message.caption or "")
+    url = found.group() if found else ""
+    if not is_valid_url(url):
         await message.answer(
             "Please send a valid YouTube, SoundCloud, Yandex Music, "
             "Spotify or Apple Music link."
         )
         return
 
-    text = text.strip()
-
-    if not is_valid_url(text):
+    # Очередь одна на всех, а площадки блокируют адрес за частые запросы.
+    chat_id = message.chat.id
+    if _active[chat_id] >= _MAX_ACTIVE:
         await message.answer(
-            "Please send a valid YouTube, SoundCloud, Yandex Music, "
-            "Spotify or Apple Music link."
+            f"Уже качаю {_MAX_ACTIVE} твоих ссылок. Пришли эту ещё раз, когда "
+            "они закончатся."
+        )
+        return
+    if deliveries_last_day(chat_id) >= _DAILY_LIMIT:
+        await message.answer(
+            f"За сутки можно скачать {_DAILY_LIMIT} треков. Приходи завтра."
         )
         return
 
-    # Call API to enqueue
-    api_base = settings.api_base_url
-    target_url = f"{api_base}/download"
-
+    # aiogram ведёт каждое сообщение отдельной задачей, поэтому ждать можно
+    # прямо здесь: остальных это не держит.
+    _active[chat_id] += 1
     try:
-        async with httpx.AsyncClient() as client:
-            response = await client.post(
-                target_url, params={"url": text}, timeout=10.0
-            )
-            response.raise_for_status()
-            data = response.json()
-            job_id = data.get("job_id")
-
-            # Запомнить, кому отдать результат: если сервис ляжет между
-            # постановкой и выдачей, поллер ниже умрёт вместе с процессом, а
-            # долг перед человеком останется записанным — воркер досылает
-            # такие сам, когда площадка оживёт.
-            #
-            # 🛑 Прямой вызов, а не HTTP: бот поллится ВНУТРИ процесса api,
-            # ходить по сети к самому себе незачем. Первая редакция делала
-            # это эндпоинтом — и он принимал произвольный chat_id без
-            # аутентификации на порту, открытом наружу.
-            try:
-                register_delivery(
-                    job_id=job_id,
-                    chat_id=message.chat.id,
-                    message_id=message.message_id,
-                )
-            except Exception as reg_err:  # noqa: BLE001
-                # Не блокируем выдачу файла: досыл — подстраховка, а не
-                # обязательный шаг основного пути.
-                logger.warning(f"Could not register delivery: {reg_err}")
-
-            # Start monitoring task
-            asyncio.create_task(monitor_job(message, job_id, api_base))
-
-    except httpx.ConnectError:
-        await message.answer("❌ Error: Could not connect to the API server.")
-    except Exception as e:
-        logger.error(f"Error calling API: {e}")
-        await message.answer(f"❌ Error queuing task: {html.escape(str(e))}")
-
-
-async def main() -> None:
-    token = settings.telegram_bot_token
-    if not token:
-        logger.error(
-            "TELEGRAM_BOT_TOKEN is not set. Please check your .env file."
+        job_id = (await enqueue_download(url)).job_id
+        # До ожидания: если процесс ляжет посреди загрузки, воркер по этой
+        # записи узнает, кому дослать файл.
+        delivery_id = register_delivery(
+            job_id=job_id, chat_id=chat_id, message_id=message.message_id
         )
-        return
-
-    bot = Bot(
-        token=token, default=DefaultBotProperties(parse_mode=ParseMode.HTML)
-    )
-
-    logger.info("Starting bot...")
-    await dp.start_polling(bot)
-
-
-if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        pass
+        await monitor_job(message, job_id, delivery_id)
+    except Exception:
+        logger.exception("Failed to handle a link")
+        with suppress(TelegramAPIError):
+            await message.answer("❌ Что-то сломалось. Попробуй чуть позже.")
+    finally:
+        _active[chat_id] -= 1

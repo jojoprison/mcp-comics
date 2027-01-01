@@ -1,9 +1,16 @@
 from __future__ import annotations
 
+import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
-from core.errors import AuthRequiredError, BotCheckError, ProviderError
+from core.errors import (
+    AuthRequiredError,
+    BotCheckError,
+    ProviderError,
+    TrackAuthRequiredError,
+)
 from core.ports.provider_port import ProbeResult
 from core.settings import get_settings
 from providers.ytdlp_base import YtDlpProvider
@@ -31,6 +38,26 @@ _ANONYMOUS_OPTS: dict[str, Any] = {
 
 _OWNER_ONLY_URL = "https://www.youtube.com/playlist?list=WL"
 
+# Аккаунт один, и частые запросы его погубят. Трек — это два запроса.
+_LOGINS_PER_HOUR = 20
+_logins: deque[float] = deque(maxlen=_LOGINS_PER_HOUR)
+
+
+def _take_login() -> bool:
+    now = time.monotonic()
+    if len(_logins) == _LOGINS_PER_HOUR and now - _logins[0] < 3600:
+        return False
+    _logins.append(now)
+    return True
+
+
+def _login_can_help(exc: ProviderError) -> bool:
+    """Чужой приватный ролик не откроется и со входом, а возраст — да."""
+    return (
+        not isinstance(exc, TrackAuthRequiredError)
+        or "confirm your age" in exc.technical.lower()
+    )
+
 
 class YouTubeProvider(YtDlpProvider):
     name = "youtube"
@@ -54,9 +81,14 @@ class YouTubeProvider(YtDlpProvider):
             return await super()._extract_info(
                 url, download, outtmpl, **{**_ANONYMOUS_OPTS, **extra_opts}
             )
-        except (AuthRequiredError, BotCheckError):
+        except (AuthRequiredError, BotCheckError) as exc:
             cookies = self._cookie_file()
-            if cookies is None or not cookies.is_file():
+            if (
+                cookies is None
+                or not cookies.is_file()
+                or not _login_can_help(exc)
+                or not _take_login()
+            ):
                 raise
         return await super()._extract_info(url, download, outtmpl, **extra_opts)
 
@@ -72,9 +104,7 @@ class YouTubeProvider(YtDlpProvider):
         if not cookies.is_file():
             return "файла cookies нет на сервере"
         try:
-            await super()._extract_info(
-                _OWNER_ONLY_URL, False, extract_flat=True, playlistend=1
-            )
+            await super()._extract_info(_OWNER_ONLY_URL, False)
         except ProviderError as exc:
             return exc.technical
         return None
@@ -110,6 +140,9 @@ class YouTubeProvider(YtDlpProvider):
 
         return {
             "force_ipv4": True,
+            # Без этого незнакомый адрес на youtube.com уходит общему
+            # экстрактору, а тот идёт по перенаправлениям куда угодно.
+            "allowed_extractors": ["youtube.*"],
             # Решатель JS-челленджей: без него YouTube отдаёт «подтвердите,
             # что вы не бот» ещё на стадии метаданных.
             "remote_components": ["ejs:github"],
@@ -122,6 +155,7 @@ class YouTubeProvider(YtDlpProvider):
         # ловила всё подряд и отдавала «Could not extract info from YouTube» —
         # под этим текстом три месяца пряталось требование авторизации.
         info = await self._extract_info(url, download=False)
+        self._require_single_track(info)
 
         normalized_id = (
             str(info.get("id")) if info.get("id") is not None else None
@@ -158,7 +192,7 @@ class YouTubeProvider(YtDlpProvider):
         if not probe.can_download:
             raise PermissionError(probe.reason_if_denied or "Video unavailable")
 
-        outtmpl = str(Path(dest_dir) / "%(title)s.%(ext)s")
+        outtmpl = str(Path(dest_dir) / "%(title).180B.%(ext)s")
         info = await self._extract_info(url, download=True, outtmpl=outtmpl)
 
         return self._downloaded_path(info, dest_dir), probe

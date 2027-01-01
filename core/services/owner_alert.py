@@ -23,7 +23,7 @@ _QUIET_SECONDS = 24 * 3600
 _SEND_TIMEOUT = 10
 
 
-def _is_our_problem(exc: Exception) -> bool:
+def is_our_problem(exc: Exception) -> bool:
     """Удалённый или закрытый трек, ссылка не на трек — не поломка."""
     if isinstance(exc, TrackAuthRequiredError):
         return False
@@ -40,7 +40,7 @@ async def alert_owner(job_id: str, exc: Exception) -> None:
     """
     settings = get_settings()
     chat_id, token = settings.owner_chat_id, settings.telegram_bot_token
-    if not chat_id or not token or not _is_our_problem(exc):
+    if not chat_id or not token or not is_our_problem(exc):
         return
 
     try:

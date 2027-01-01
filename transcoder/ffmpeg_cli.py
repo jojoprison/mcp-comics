@@ -50,7 +50,8 @@ async def transcode(
         proc = subprocess.run(args, capture_output=True)
         if proc.returncode != 0:
             msg = proc.stderr.decode("utf-8", errors="ignore")
-            raise RuntimeError(f"ffmpeg failed: {msg}")
+            # Причина у ffmpeg в конце, выше — сведения о сборке.
+            raise RuntimeError(f"ffmpeg failed: {msg[-2000:]}")
 
     await to_thread.run_sync(_run)
     return out

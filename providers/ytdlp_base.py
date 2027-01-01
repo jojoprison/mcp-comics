@@ -61,6 +61,7 @@ _UNAVAILABLE_MARKERS = (
     "available in your country",
     "not available from your location",
     "this live event has ended",
+    "live stream recording is not available",
     "http error 404",
     "incomplete youtube id",
     "unsupported url",

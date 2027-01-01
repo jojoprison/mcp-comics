@@ -777,7 +777,7 @@ requires-dist = [
     { name = "uvicorn", specifier = ">=0.30" },
     { name = "uvloop", specifier = ">=0.19" },
     { name = "watchfiles", marker = "extra == 'dev'", specifier = ">=0.21" },
-    { name = "yandex-music", specifier = ">=3.0,<4" },
+    { name = "yandex-music", specifier = ">=3.3.1,<4" },
     { name = "yt-dlp", specifier = ">=2026.12.12" },
 ]
 provides-extras = ["otel", "dev"]
@@ -1758,13 +1758,16 @@ wheels = [
 
 [[package]]
 name = "yandex-music"
-version = "3.0.0"
+version = "3.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "requests", extra = ["socks"] },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ce/e0/3b264e5d8442d57c2668fe6b98eb3b4be6ea489a74d1faea190c964e54db/yandex_music-3.0.0.tar.gz", hash = "sha256:a0fbb5c838726f2806af547a48e9dba315d2779b9273d5da8b4ef1749cac3320", size = 261855, upload-time = "2026-04-18T17:06:49.649Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/76/91/1dbeda7ead2c767eb8d4571706e3704f729c3a9b43f7b9008e1e78c37518/yandex_music-3.3.1.tar.gz", hash = "sha256:85439386a1ae8741216d5a974772abd22f04fe16ae7f17c1edb06a4ec414d862", size = 889707, upload-time = "2026-12-25T18:43:00.913Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c8/81/9149260d0a397ea8753ad2973c410d331f77e00ae4dfb1e2fb17923bee4f/yandex_music-3.3.1-py3-none-any.whl", hash = "sha256:b7ea046a305c7fccb15b6c7dfa3bbd664add1a9d214feb4c036d44eb4fed6627", size = 1005347, upload-time = "2026-12-25T18:42:59.362Z" },
+]
 
 [[package]]
 name = "yarl"

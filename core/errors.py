@@ -25,6 +25,13 @@ class AuthRequiredError(ProviderError):
     """
 
 
+class TrackAuthRequiredError(AuthRequiredError):
+    """Вход нужен ради одного ролика: возраст, приватность, подписка.
+
+    Остальное площадка отдаёт, поэтому поломкой это не считается.
+    """
+
+
 class MediaUnavailableError(ProviderError):
     """Приватное, удалённое или недоступное в нашем регионе.
 

@@ -12,6 +12,7 @@ from core.errors import (
     MediaUnavailableError,
     ProviderError,
     TemporaryProviderError,
+    TrackAuthRequiredError,
 )
 from core.infra.db import create_db_and_tables, session_scope
 from core.ports.provider_port import ProbeResult, ProviderPort
@@ -41,9 +42,12 @@ from providers.ytdlp_base import classify_ytdlp_error
         # А вот это — настоящая авторизация, её повтор не лечит.
         (
             "ERROR: [youtube] abc: Sign in to confirm your age",
-            AuthRequiredError,
+            TrackAuthRequiredError,
         ),
-        ("ERROR: [youtube] abc: Private video. Sign in", AuthRequiredError),
+        (
+            "ERROR: [youtube] abc: Private video. Sign in",
+            TrackAuthRequiredError,
+        ),
         (
             "ERROR: [youtube] abc: Please sign in. Use --cookies for the "
             "authentication",
@@ -96,9 +100,7 @@ def test_bot_check_is_retried_but_real_auth_is_not() -> None:
     bot_check = classify_ytdlp_error(
         Exception("Sign in to confirm you’re not a bot")
     )
-    age_gate = classify_ytdlp_error(
-        Exception("Sign in to confirm your age")
-    )
+    age_gate = classify_ytdlp_error(Exception("Sign in to confirm your age"))
 
     assert bot_check.retryable is True
     assert age_gate.retryable is False

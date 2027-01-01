@@ -260,7 +260,14 @@ async def test_no_match_never_downloads_wrong_track(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("soundcloud", "error"),
-    [([_GOOD], None), ([_BAD], AuthRequiredError)],
+    [
+        ([_GOOD], None),
+        ([_BAD], AuthRequiredError),
+        # Отказ SoundCloud не прячет поломку: о ней ждёт сообщения владелец.
+        (MediaUnavailableError("отрывок"), AuthRequiredError),
+        (PermissionError("автор запретил"), AuthRequiredError),
+        (_DOWN, TemporaryProviderError),
+    ],
 )
 async def test_failed_download_falls_through_to_next_source(
     monkeypatch: pytest.MonkeyPatch, soundcloud: Any, error: Any

@@ -14,6 +14,7 @@ from core.errors import (
     MediaUnavailableError,
     ProviderError,
     TemporaryProviderError,
+    TrackAuthRequiredError,
 )
 from core.ports.provider_port import ProviderPort
 
@@ -124,7 +125,14 @@ def classify_ytdlp_error(
         )
 
     if any(m in text for m in _AUTH_MARKERS):
-        return AuthRequiredError(
+        # «Please sign in» без причины площадка может ответить и на всё подряд,
+        # поэтому проблемой одного ролика его не считаем.
+        kind = (
+            AuthRequiredError
+            if "please sign in" in text
+            else TrackAuthRequiredError
+        )
+        return kind(
             "YouTube отдаёт это видео только авторизованным: возрастное "
             "ограничение, приватный доступ или подписка на канал.",
             technical=raw,

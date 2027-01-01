@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -80,10 +80,25 @@ class AppSettings(BaseSettings):
     )
 
     # Telegram Bot
-    telegram_bot_token: str | None = Field(default=None, alias="TELEGRAM_BOT_TOKEN")
+    telegram_bot_token: str | None = Field(
+        default=None, alias="TELEGRAM_BOT_TOKEN"
+    )
 
-    # Internal API base URL (bot → api). Default for merged process; override in docker-compose
-    api_base_url: str = Field(default="http://localhost:8033", alias="API_BASE_URL")
+    # Кому писать, что площадка перестала отдавать файлы. Пусто — никому.
+    owner_chat_id: int | None = Field(default=None, alias="OWNER_CHAT_ID")
+
+    @field_validator("owner_chat_id", mode="before")
+    @classmethod
+    def _empty_owner_is_none(cls, value: object) -> object:
+        # Пустая строка в .env иначе роняет разбор настроек, а с ним api и
+        # воркер.
+        return None if value == "" else value
+
+    # Internal API base URL (bot → api). Default for merged process;
+    # override in docker-compose
+    api_base_url: str = Field(
+        default="http://localhost:8033", alias="API_BASE_URL"
+    )
 
 
 class RuntimeContext(BaseModel):

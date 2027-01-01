@@ -128,9 +128,9 @@ async def test_retry_clears_error_of_previous_attempt(orchestrator_env) -> None:
         job_db = s.get(Job, "job2")
         assert job_db is not None
         assert job_db.status == JobStatus.succeeded.value
-        assert job_db.error is None, (
-            f"ошибка прошлой попытки жива: {job_db.error!r}"
-        )
+        assert (
+            job_db.error is None
+        ), f"ошибка прошлой попытки жива: {job_db.error!r}"
 
 
 @pytest.mark.asyncio

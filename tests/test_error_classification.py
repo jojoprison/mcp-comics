@@ -45,6 +45,11 @@ from providers.ytdlp_base import classify_ytdlp_error
         ),
         ("ERROR: [youtube] abc: Private video. Sign in", AuthRequiredError),
         (
+            "ERROR: [youtube] abc: Please sign in. Use --cookies for the "
+            "authentication",
+            AuthRequiredError,
+        ),
+        (
             "ERROR: [youtube] abc: Video unavailable",
             MediaUnavailableError,
         ),

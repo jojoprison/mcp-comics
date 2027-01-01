@@ -8,6 +8,7 @@ from tenacity import wait_none
 from core.domain.job import DownloadOptions, Job, JobStatus
 from core.errors import (
     AuthRequiredError,
+    BotCheckError,
     MediaUnavailableError,
     ProviderError,
     TemporaryProviderError,
@@ -31,11 +32,11 @@ from providers.ytdlp_base import classify_ytdlp_error
         # в 10:58 получила этот отказ. Флагуется адрес, а не видео.
         (
             "ERROR: [youtube] abc: Sign in to confirm you’re not a bot.",
-            TemporaryProviderError,
+            BotCheckError,
         ),
         (
             "ERROR: [youtube] abc: Sign in to confirm you're not a bot.",
-            TemporaryProviderError,
+            BotCheckError,
         ),
         # А вот это — настоящая авторизация, её повтор не лечит.
         (
@@ -43,6 +44,11 @@ from providers.ytdlp_base import classify_ytdlp_error
             AuthRequiredError,
         ),
         ("ERROR: [youtube] abc: Private video. Sign in", AuthRequiredError),
+        (
+            "ERROR: [youtube] abc: Please sign in. Use --cookies for the "
+            "authentication",
+            AuthRequiredError,
+        ),
         (
             "ERROR: [youtube] abc: Video unavailable",
             MediaUnavailableError,
@@ -113,7 +119,7 @@ def test_rotated_cookies_are_told_apart_from_plain_bot_check() -> None:
     without = classify_ytdlp_error(exc)
     with_warning = classify_ytdlp_error(exc, [_ROTATED_COOKIES_WARNING])
 
-    assert type(without) is TemporaryProviderError
+    assert type(without) is BotCheckError
     assert type(with_warning) is AuthRequiredError
     assert "заново" in with_warning.user_message
     # Формулировка площадки должна доехать до логов целиком.

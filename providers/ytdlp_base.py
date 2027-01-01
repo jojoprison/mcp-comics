@@ -10,6 +10,7 @@ from anyio import to_thread
 
 from core.errors import (
     AuthRequiredError,
+    BotCheckError,
     MediaUnavailableError,
     ProviderError,
     TemporaryProviderError,
@@ -37,6 +38,9 @@ _AUTH_MARKERS = (
     "this video is available to this channel's members",
     "join this channel to get access",
     "private video",
+    # Вход требуют у конкретного ролика без причины. Без этой строки отказ
+    # считался бы временным, и запасной шаг с cookies не включился бы.
+    "please sign in",
     # 🛑 Голого «sign in» здесь быть не должно: он перехватывает любую чужую
     # ошибку со словом sign in И делает нормализацию апострофа мёртвой —
     # мутант «убрать нормализацию» выживал именно из-за него.
@@ -113,7 +117,7 @@ def classify_ytdlp_error(
     # Бот-челлендж проверяем первым. Сейчас наборы маркеров не пересекаются,
     # но если пересекутся — выиграет более частный случай, а не общий.
     if any(m in text for m in _BOT_CHECK_MARKERS):
-        return TemporaryProviderError(
+        return BotCheckError(
             "YouTube принял нас за бота и не отдал видео. Обычно проходит "
             "со второй попытки — если повторяется, нужен файл cookies.",
             technical=raw,

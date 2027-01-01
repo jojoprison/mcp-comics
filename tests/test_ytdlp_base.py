@@ -5,6 +5,12 @@ from typing import Any
 
 import pytest
 
+from core.errors import (
+    AuthRequiredError,
+    BotCheckError,
+    MediaUnavailableError,
+    TemporaryProviderError,
+)
 from core.settings import get_settings
 from providers.soundcloud_ytdlp.adapter import SoundCloudYtDlpProvider
 from providers.youtube.adapter import YouTubeProvider
@@ -138,6 +144,8 @@ async def test_ytdlp_gets_a_copy_and_never_the_original_cookie_file(
     seen: dict[str, str] = {}
 
     async def fake_run(self, url, download, opts):
+        if opts["cookiefile"] is None:
+            raise BotCheckError("бот")
         seen["cookiefile"] = opts["cookiefile"]
         # Имитируем ровно то, что делает yt-dlp: переписывает файл.
         Path(opts["cookiefile"]).write_text("обглодано\n", "utf-8")
@@ -188,3 +196,50 @@ def test_playlist_tail_never_expands() -> None:
     # Ссылка из YouTube-микса занимала единственный слот очереди на 5 минут.
     for provider in (YouTubeProvider(), SoundCloudYtDlpProvider()):
         assert provider._build_opts(None)["noplaylist"] is True
+
+
+@pytest.mark.parametrize(
+    ("first_error", "has_cookies", "expected_cookies"),
+    [
+        (None, True, [False]),
+        (BotCheckError("бот"), True, [False, True]),
+        (AuthRequiredError("возраст"), True, [False, True]),
+        # Обычный 403 лечит повтор всей загрузки, вход тут ни при чём.
+        (TemporaryProviderError("403"), True, [False]),
+        (MediaUnavailableError("удалено"), True, [False]),
+        (BotCheckError("бот"), False, [False]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_youtube_uses_cookies_only_when_login_can_help(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    first_error: Exception | None,
+    has_cookies: bool,
+    expected_cookies: list[bool],
+) -> None:
+    cookies = tmp_path / "youtube_cookies.txt"
+    if has_cookies:
+        cookies.write_text("x\n", "utf-8")
+    monkeypatch.setenv("YOUTUBE_COOKIE_FILE", str(cookies))
+    get_settings.cache_clear()
+    calls: list[dict[str, Any]] = []
+
+    async def fake_run(self, url, download, opts):
+        calls.append(opts)
+        if len(calls) == 1 and first_error:
+            raise first_error
+        return {"id": "x"}
+
+    monkeypatch.setattr(YouTubeProvider, "_run_ytdlp", fake_run)
+    run = YouTubeProvider()._extract_info("https://youtu.be/x", download=False)
+
+    if first_error and len(expected_cookies) == 1:
+        with pytest.raises(type(first_error)):
+            await run
+    else:
+        assert await run == {"id": "x"}
+
+    assert [bool(c.get("cookiefile")) for c in calls] == expected_cookies
+    # Токен bgutil ломал файл ошибкой 403: без входа его не запрашиваем.
+    assert calls[0]["extractor_args"]["youtube"]["fetch_pot"] == ["never"]

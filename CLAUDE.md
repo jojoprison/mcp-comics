@@ -12,6 +12,9 @@ ssh coco
 cd /root/mcp-music-forge
 docker compose -f docker-compose.prod.yml up -d --build api worker pot-provider
 ```
+- Образ ставит библиотеки строго из `uv.lock`. Обновить библиотеку — `uv lock --upgrade-package <имя>`,
+  тесты, пересборка. Проверять выкладку **новой** ссылкой через `/download`: для уже знакомой ссылки
+  бот берёт готовую запись из базы и поломку создания не покажет.
 - `pot-provider` — sidecar `bgutil`, выдаёт YouTube proof-of-origin токены на `127.0.0.1:4416`;
   без него YouTube отвечает 403 на медиапоток с датацентрового адреса.
 - `network_mode: host`; нужен host-redis на `127.0.0.1:6379` (контейнер `mf-redis` в host-сети: `docker run -d --name mf-redis --network host --restart unless-stopped redis:7-alpine`).

@@ -19,11 +19,14 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
 WORKDIR /app
 
 # Copy project metadata first for better layer caching
-COPY pyproject.toml README.md ./
+COPY pyproject.toml uv.lock README.md ./
 
-# Install deps system-wide with cache
+# Версии — строго из uv.lock, на них же идут тесты. Установка по диапазонам из
+# pyproject уже ломала прод: пересборка 2027-01-01 притащила новый sqlmodel, и
+# ни одна новая загрузка не создавалась.
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system .
+    uv export --frozen --no-dev --no-emit-project -o /tmp/requirements.txt \
+    && uv pip install --system -r /tmp/requirements.txt
 
 # Copy sources
 COPY . .

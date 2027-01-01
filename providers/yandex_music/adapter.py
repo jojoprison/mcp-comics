@@ -87,7 +87,8 @@ def classify_yandex_error(exc: Exception) -> ProviderError:
     if "legal reasons" in text or text.startswith("451"):
         return MediaUnavailableError(
             "API Яндекс.Музыки закрыт для зарубежных адресов (451). Повтор "
-            "не поможет — нужен российский прокси в YANDEX_MUSIC_API_PROXY.",
+            "не поможет: проверьте YANDEX_MUSIC_TOKEN (без токена 451 приходит "
+            "всегда), затем прокси в YANDEX_MUSIC_API_PROXY.",
             technical=_redact(str(exc)),
         )
 
@@ -153,6 +154,22 @@ def _fetch_sync(track_id: str) -> tuple[Any, list[Any]]:
     # отдельный поход в сеть, а живёт такая ссылка около минуты. Берём одну
     # и для выбранного варианта — непосредственно перед скачиванием.
     return track, list(track.get_download_info() or [])
+
+
+def _search_sync(query: str) -> list[dict[str, Any]]:
+    result = _build_client().search(query, type_="track")
+    tracks = result.tracks.results if result and result.tracks else []
+    return [
+        {
+            "url": f"https://music.yandex.ru/track/{t.id}",
+            # Пометка «Remix», «Live» лежит отдельно от названия.
+            "title": " ".join(p for p in (t.title, t.version) if p),
+            "artist": _artist_of(t) or "",
+            "duration": (t.duration_ms or 0) / 1000,
+        }
+        for t in tracks[:10]
+        if t.available
+    ]
 
 
 def _direct_link_sync(info: Any) -> str:
@@ -286,9 +303,10 @@ class YandexMusicProvider(ProviderPort):
     «Failed to parse JSON» → TypeError), поэтому общую обвязку
     `providers/ytdlp_base.py` здесь не наследуем — от неё нечего брать.
 
-    🛑 Два канала намеренно разведены: API ходит через российский прокси
-    (api.music.yandex.net отдаёт 451 из Сингапура, где живёт прод, и из
-    Таиланда; с российских адресов — 200), а сам файл качается напрямую.
+    🛑 451 из-за рубежа API отдаёт только запросам без токена. С токеном
+    аккаунта с Плюсом он отвечает 200 прямо из Сингапура (замер 2027-01-01),
+    поэтому прокси не обязателен. Если он задан, через него идёт только API,
+    сам файл качается напрямую.
     """
 
     name = "yandex_music"
@@ -308,6 +326,12 @@ class YandexMusicProvider(ProviderPort):
 
     async def _fetch(self, track_id: str) -> tuple[Any, list[Any]]:
         return await self._in_thread(_fetch_sync, track_id)
+
+    async def search(self, query: str) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = await self._in_thread(
+            _search_sync, query
+        )
+        return found
 
     async def _direct_link(self, info: Any) -> str:
         return await self._in_thread(_direct_link_sync, info)

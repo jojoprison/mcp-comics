@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -150,9 +151,40 @@ async def test_ytdlp_gets_a_copy_and_never_the_original_cookie_file(
     assert original.read_text("utf-8").endswith("original\n")
 
 
+@pytest.mark.asyncio
+async def test_soundcloud_search_keeps_the_original_cookie_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    original = tmp_path / "soundcloud_cookies.txt"
+    original.write_text("original\n", "utf-8")
+    monkeypatch.setenv("SOUNDCLOUD_COOKIE_FILE", str(original))
+    get_settings.cache_clear()
+    seen: dict[str, Any] = {}
+
+    async def fake_run(self, url, download, opts):
+        seen.update(opts, url=url)
+        Path(opts["cookiefile"]).write_text("обглодано\n", "utf-8")
+        return {"entries": [{"url": "https://sc/x", "title": "T"}]}
+
+    monkeypatch.setattr(SoundCloudYtDlpProvider, "_run_ytdlp", fake_run)
+
+    found = await SoundCloudYtDlpProvider().search("artist track")
+
+    assert [f["url"] for f in found] == ["https://sc/x"]
+    assert seen["url"] == "scsearch10:artist track"
+    assert seen["extract_flat"] is True
+    assert original.read_text("utf-8") == "original\n"
+
+
 def test_can_handle_matches_own_hosts_only() -> None:
     yt, sc = YouTubeProvider(), SoundCloudYtDlpProvider()
     assert yt.can_handle("https://youtu.be/abc") is True
     assert yt.can_handle("https://soundcloud.com/a/b") is False
     assert sc.can_handle("https://soundcloud.com/a/b") is True
     assert sc.can_handle("https://www.youtube.com/watch?v=abc") is False
+
+
+def test_playlist_tail_never_expands() -> None:
+    # Ссылка из YouTube-микса занимала единственный слот очереди на 5 минут.
+    for provider in (YouTubeProvider(), SoundCloudYtDlpProvider()):
+        assert provider._build_opts(None)["noplaylist"] is True

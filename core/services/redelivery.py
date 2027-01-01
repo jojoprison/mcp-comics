@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -110,6 +111,12 @@ async def redeliver_pending() -> int:
     for job_id in pending_job_ids():
         try:
             await process_job(job_id)
+        except asyncio.CancelledError:
+            # Cron снят по таймауту. Без этого джоба осталась бы «выполняется»
+            # и в следующую выборку ждущих уже не попала бы.
+            _mark_job_failed(job_id, "Досыл прерван: загрузка шла долго.")
+            _bump_attempts(job_id, "redelivery cancelled")
+            raise
         except Exception as exc:  # noqa: BLE001 - повтор не должен ронять цикл
             _log.warning("redelivery: job %s still failing: %s", job_id, exc)
 
@@ -184,6 +191,15 @@ def _waiters_of(job_id: str) -> list[tuple[str, int, int | None]]:
             .all()
         )
         return [(r.id, r.chat_id, r.message_id) for r in rows]
+
+
+def _mark_job_failed(job_id: str, error: str) -> None:
+    with session_scope() as s:
+        job = s.get(Job, job_id)
+        if job:
+            job.status = JobStatus.failed.value
+            job.error = error
+            s.add(job)
 
 
 def _bump_attempts(job_id: str, reason: str) -> None:

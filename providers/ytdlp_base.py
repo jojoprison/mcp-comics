@@ -174,6 +174,9 @@ class YtDlpProvider(ProviderPort):
             "nocheckcertificate": True,
             "outtmpl": outtmpl or "%(title)s.%(ext)s",
             "format": "bestaudio/best",
+            # Ссылка из YouTube-микса (watch?v=…&list=RD…) иначе тянет весь
+            # почти бесконечный плейлист и на пять минут занимает очередь.
+            "noplaylist": True,
         }
         opts.update(self._extra_ydl_opts())
 
@@ -192,9 +195,13 @@ class YtDlpProvider(ProviderPort):
         return opts
 
     async def _extract_info(
-        self, url: str, download: bool, outtmpl: str | None = None
+        self,
+        url: str,
+        download: bool,
+        outtmpl: str | None = None,
+        **extra_opts: Any,
     ) -> dict[str, Any]:
-        opts = self._build_opts(outtmpl)
+        opts = {**self._build_opts(outtmpl), **extra_opts}
 
         # 🛑 yt-dlp не только читает cookiefile, но и ПИШЕТ jar обратно в тот
         # же путь. Воркер обрабатывает джобы конкурентно, поэтому несколько

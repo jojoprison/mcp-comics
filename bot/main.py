@@ -5,7 +5,7 @@ import html
 import logging
 
 import httpx
-from aiogram import Bot, Dispatcher, F
+from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import CommandStart
@@ -24,6 +24,7 @@ settings = get_settings()
 
 dp = Dispatcher()
 
+
 def is_valid_url(text: str) -> bool:
     if not text:
         return False
@@ -37,10 +38,14 @@ def is_valid_url(text: str) -> bool:
     # валидную ссылку». Спрашиваем тех, кто реально качает.
     return detect_provider(text) is not None
 
+
 async def monitor_job(message: Message, job_id: str, api_base: str):
     """Poll API for job status and send file when done."""
-    status_msg = await message.answer(f"⏳ Job <code>{job_id}</code> queued. Waiting for result...", disable_notification=True)
-    
+    status_msg = await message.answer(
+        f"⏳ Job <code>{job_id}</code> queued. Waiting for result...",
+        disable_notification=True,
+    )
+
     # Poll for result
     # Max wait time: 5 minutes (100 * 3s = 300s)
     for _ in range(100):
@@ -50,28 +55,50 @@ async def monitor_job(message: Message, job_id: str, api_base: str):
                 if resp.status_code != 200:
                     await asyncio.sleep(3)
                     continue
-                
+
                 data = resp.json()
                 status = data.get("status")
-                
+
                 if status == "succeeded":
-                    await status_msg.edit_text("⬇️ Downloading finished! Uploading to Telegram...")
-                    
+                    await status_msg.edit_text(
+                        "⬇️ Downloading finished! Uploading to Telegram..."
+                    )
+
                     # Locate file on disk (shared volume)
                     storage_dir = settings.storage_dir
                     final_dir = storage_dir / "jobs" / job_id / "final"
-                    
+
                     if not final_dir.exists():
-                         await status_msg.edit_text("❌ Job succeeded, but file directory not found.")
-                         return
+                        await status_msg.edit_text(
+                            "❌ Job succeeded, but file directory not found."
+                        )
+                        return
 
                     # Find audio file
-                    audio_extensions = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus"}
-                    files = [f for f in final_dir.iterdir() if f.is_file() and not f.name.startswith(".")]
-                    audio_files = [f for f in files if f.suffix.lower() in audio_extensions]
-                    
-                    file_to_send = audio_files[0] if audio_files else (files[0] if files else None)
-                    
+                    audio_extensions = {
+                        ".mp3",
+                        ".wav",
+                        ".flac",
+                        ".m4a",
+                        ".aac",
+                        ".ogg",
+                        ".opus",
+                    }
+                    files = [
+                        f
+                        for f in final_dir.iterdir()
+                        if f.is_file() and not f.name.startswith(".")
+                    ]
+                    audio_files = [
+                        f for f in files if f.suffix.lower() in audio_extensions
+                    ]
+
+                    file_to_send = (
+                        audio_files[0]
+                        if audio_files
+                        else (files[0] if files else None)
+                    )
+
                     if file_to_send:
                         try:
                             audio = FSInputFile(path=file_to_send)
@@ -79,48 +106,56 @@ async def monitor_job(message: Message, job_id: str, api_base: str):
                             title = data.get("title")
                             artist = data.get("artist")
                             duration = data.get("duration")
-                            
+
                             await message.answer_audio(
-                                audio, 
-                                title=title, 
-                                performer=artist, 
+                                audio,
+                                title=title,
+                                performer=artist,
                                 duration=duration,
-                                caption=f"✅ Done! {title or ''}"
+                                caption=f"✅ Done! {title or ''}",
                             )
                             await status_msg.delete()
                         except Exception as send_err:
                             logger.error(f"Error sending file: {send_err}")
-                            await status_msg.edit_text(f"❌ Error sending file: {html.escape(str(send_err))}")
+                            reason = html.escape(str(send_err))
+                            await status_msg.edit_text(
+                                f"❌ Error sending file: {reason}"
+                            )
                     else:
-                         await status_msg.edit_text("❌ Job succeeded, but no file found to send.")
+                        await status_msg.edit_text(
+                            "❌ Job succeeded, but no file found to send."
+                        )
                     return
-                    
+
                 elif status == "failed":
                     error = html.escape(data.get("error", "Unknown error"))
                     await status_msg.edit_text(f"❌ Job failed: {error}")
                     return
-                
+
                 # If queued or processing, wait
                 await asyncio.sleep(3)
-                
+
         except Exception as e:
             logger.error(f"Polling error: {e}")
             await asyncio.sleep(3)
-            
+
     await status_msg.edit_text("❌ Timeout waiting for job completion.")
 
 
 @dp.message(CommandStart())
 async def command_start_handler(message: Message) -> None:
+    user = message.from_user
+    name = html.escape(user.full_name) if user else "there"
     await message.answer(
-        f"Hello, {message.from_user.full_name}! Send me a YouTube, "
+        f"Hello, {name}! Send me a YouTube, "
         "SoundCloud, Yandex Music, Spotify or Apple Music link to download."
     )
+
 
 @dp.message()
 async def handle_message(message: Message) -> None:
     text = message.text
-    
+
     if not text:
         await message.answer(
             "Please send a valid YouTube, SoundCloud, Yandex Music, "
@@ -129,7 +164,7 @@ async def handle_message(message: Message) -> None:
         return
 
     text = text.strip()
-    
+
     if not is_valid_url(text):
         await message.answer(
             "Please send a valid YouTube, SoundCloud, Yandex Music, "
@@ -140,10 +175,12 @@ async def handle_message(message: Message) -> None:
     # Call API to enqueue
     api_base = settings.api_base_url
     target_url = f"{api_base}/download"
-    
+
     try:
         async with httpx.AsyncClient() as client:
-            response = await client.post(target_url, params={"url": text}, timeout=10.0)
+            response = await client.post(
+                target_url, params={"url": text}, timeout=10.0
+            )
             response.raise_for_status()
             data = response.json()
             job_id = data.get("job_id")
@@ -170,23 +207,29 @@ async def handle_message(message: Message) -> None:
 
             # Start monitoring task
             asyncio.create_task(monitor_job(message, job_id, api_base))
-            
+
     except httpx.ConnectError:
         await message.answer("❌ Error: Could not connect to the API server.")
     except Exception as e:
         logger.error(f"Error calling API: {e}")
         await message.answer(f"❌ Error queuing task: {html.escape(str(e))}")
 
+
 async def main() -> None:
     token = settings.telegram_bot_token
     if not token:
-        logger.error("TELEGRAM_BOT_TOKEN is not set. Please check your .env file.")
+        logger.error(
+            "TELEGRAM_BOT_TOKEN is not set. Please check your .env file."
+        )
         return
 
-    bot = Bot(token=token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-    
+    bot = Bot(
+        token=token, default=DefaultBotProperties(parse_mode=ParseMode.HTML)
+    )
+
     logger.info("Starting bot...")
     await dp.start_polling(bot)
+
 
 if __name__ == "__main__":
     try:

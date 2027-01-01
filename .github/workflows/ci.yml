@@ -11,35 +11,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: '3.12'
 
-      - name: Install uv
-        run: |
-          curl -LsSf https://astral.sh/uv/install.sh | sh -s -- -y
-          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-
+      # Строго из uv.lock, как в образе.
       - name: Install dependencies
-        run: |
-          uv pip install -e .[dev]
+        run: uv sync --frozen --extra dev
 
       - name: Format check (Black)
         run: |
-          black --check .
+          uv run --no-sync black --check .
 
       - name: Lint
         run: |
-          ruff check .
+          uv run --no-sync ruff check .
 
       - name: Type-check
         run: |
-          mypy .
+          uv run --no-sync mypy .
 
       - name: Run tests
         run: |
-          pytest -q --cov
+          uv run --no-sync pytest -q --cov
 
   docker-build:
     runs-on: ubuntu-latest

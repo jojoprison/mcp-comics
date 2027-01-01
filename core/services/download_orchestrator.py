@@ -16,6 +16,7 @@ from core.domain.job import DownloadOptions, Job, JobStatus
 from core.errors import ProviderError
 from core.infra.db import session_scope
 from core.services import provider_registry
+from core.services.owner_alert import alert_owner
 from storage.local_fs import LocalStorage
 
 _log = logging.getLogger(__name__)
@@ -96,6 +97,7 @@ async def process_job(job_id: str) -> None:
         # Пользователю — человеческий текст, в лог — формулировку yt-dlp.
         _log.warning("job %s failed: %s", job_id, e.technical)
         _mark_failed(job_id, e.user_message)
+        await alert_owner(job_id, e)
         return
     except PermissionError as e:
         _mark_failed(job_id, str(e))

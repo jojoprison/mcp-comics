@@ -10,6 +10,7 @@ from arq.connections import RedisSettings
 from core.domain.job import Job, JobStatus
 from core.infra.db import create_db_and_tables, session_scope
 from core.services.download_orchestrator import process_job
+from core.services.owner_alert import alert_owner
 from core.services.redelivery import redeliver_pending
 from core.services.retention import sweep_old_jobs
 from core.settings import get_settings
@@ -45,12 +46,14 @@ async def process_download(ctx: Any, job_id: str) -> None:
         # джобу после старта.
         async with asyncio.timeout(_DOWNLOAD_TIMEOUT):
             await process_job(job_id)
-    except TimeoutError:
+    except TimeoutError as e:
         _mark_failed(
             job_id, "Загрузка не уложилась в отведённое время и остановлена."
         )
+        await alert_owner(job_id, e)
     except Exception as e:  # noqa: BLE001
         _mark_failed(job_id, str(e))
+        await alert_owner(job_id, e)
         # Do not re-raise to keep ARQ from trying to
         # serialize complex exceptions
         return None

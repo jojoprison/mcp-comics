@@ -8,7 +8,6 @@ import pytest
 
 from core.errors import (
     AuthRequiredError,
-    MediaUnavailableError,
     ProviderError,
 )
 from providers.yandex_music import adapter as ym
@@ -146,7 +145,7 @@ async def test_download_picks_best_full_variant(
 
     chosen: list[Any] = []
 
-    async def fake_link(info: Any) -> str:
+    async def fake_link(track: Any, info: Any) -> str:
         chosen.append(info)
         return "https://storage.yandex.net/file.mp3"
 
@@ -174,7 +173,7 @@ async def test_download_uses_real_codec_extension(
     provider = YandexMusicProvider()
     _with_fetch(provider, monkeypatch, _track(), [_info(256, codec="aac")])
 
-    async def fake_link(info: Any) -> str:
+    async def fake_link(track: Any, info: Any) -> str:
         return "https://storage.yandex.net/file"
 
     async def fake_http(url: str, dest: Path) -> None:
@@ -198,7 +197,7 @@ async def test_download_denied_without_full_variant(
 
     calls: list[str] = []
 
-    async def fake_link(info: Any) -> str:
+    async def fake_link(track: Any, info: Any) -> str:
         calls.append("link")
         return "https://storage.yandex.net/preview.mp3"
 
@@ -232,7 +231,7 @@ async def test_download_rejects_truncated_file(
 
     written: list[Path] = []
 
-    async def fake_link(info: Any) -> str:
+    async def fake_link(track: Any, info: Any) -> str:
         return "https://storage.yandex.net/preview.mp3"
 
     async def fake_http(url: str, dest: Path) -> None:
@@ -273,7 +272,7 @@ async def test_probe_translates_geo_block(
 
     monkeypatch.setattr(ym, "_fetch_sync", boom)
 
-    with pytest.raises(MediaUnavailableError) as err:
+    with pytest.raises(AuthRequiredError) as err:
         await YandexMusicProvider().probe(_URL)
 
     assert err.value.retryable is False
@@ -375,3 +374,38 @@ def test_bot_accepts_every_host_the_provider_serves() -> None:
     for host in YandexMusicProvider.hosts:
         assert is_valid_url(f"https://{host}/album/1/track/2") is True
     assert is_valid_url("https://example.com/track/2") is False
+
+
+def _file_info(codec: str, bitrate: int) -> SimpleNamespace:
+    return SimpleNamespace(
+        download_info=SimpleNamespace(
+            url="https://new", codec=codec, bitrate=bitrate
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("codec", "bitrate", "answer", "expected"),
+    [
+        ("mp3", 320, _file_info("mp3", 320), "https://new"),
+        # Сервер вправе ответить другим качеством или ничем.
+        ("mp3", 320, _file_info("mp3", 192), "https://old"),
+        ("mp3", 320, None, "https://old"),
+        ("aac", 256, _file_info("aac", 256), "https://old"),
+    ],
+)
+def test_direct_link_prefers_new_request(
+    codec: str, bitrate: int, answer: Any, expected: str
+) -> None:
+    info = _info(bitrate, codec=codec)
+    info.get_direct_link = lambda: "https://old"
+    asked: list[Any] = []
+
+    def get_file_info(quality: str, codecs: list[str]) -> Any:
+        asked.append((quality, codecs))
+        return answer
+
+    track = _track(get_file_info=get_file_info)
+
+    assert ym._direct_link_sync(track, info) == expected
+    assert asked == ([("hq", ["mp3"])] if codec == "mp3" else [])

@@ -33,7 +33,7 @@ dependencies = [
     # обязателен — API отвечает 451 зарубежным адресам. Async-вариант той же
     # библиотеки потребовал бы aiohttp и отдельный aiohttp-socks ради того же
     # результата; синхронный код заворачиваем в anyio.to_thread.
-    "yandex-music>=3.0,<4",
+    "yandex-music>=3.3.1,<4",
     "mutagen>=1.47",
     "structlog>=24.1",
     "loguru>=0.7",

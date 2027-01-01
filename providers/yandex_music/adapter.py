@@ -85,7 +85,7 @@ def classify_yandex_error(exc: Exception) -> ProviderError:
     # сбой уехал бы в терминальные и потерял повторы. Библиотека форматирует
     # сетевую ошибку как «<код>: <причина>», поэтому проверяем начало строки.
     if "legal reasons" in text or text.startswith("451"):
-        return MediaUnavailableError(
+        return AuthRequiredError(
             "API Яндекс.Музыки закрыт для зарубежных адресов (451). Повтор "
             "не поможет: проверьте YANDEX_MUSIC_TOKEN (без токена 451 приходит "
             "всегда), затем прокси в YANDEX_MUSIC_API_PROXY.",
@@ -172,7 +172,20 @@ def _search_sync(query: str) -> list[dict[str, Any]]:
     ]
 
 
-def _direct_link_sync(info: Any) -> str:
+# Какое качество просить у нового запроса, чтобы получить нужный битрейт.
+_FILE_INFO_QUALITY = {("mp3", 192): "nq", ("mp3", 320): "hq"}
+
+
+def _direct_link_sync(track: Any, info: Any) -> str:
+    # Старая ссылка части аккаунтов отдаёт короткий отрывок без ошибки,
+    # поэтому сначала новый запрос. Чего он не умеет — по-старому.
+    variant = (info.codec, info.bitrate_in_kbps)
+    quality = _FILE_INFO_QUALITY.get(variant)
+    if quality:
+        found = track.get_file_info(quality, [info.codec])
+        file = found.download_info if found else None
+        if file and file.url and (file.codec, file.bitrate) == variant:
+            return str(file.url)
     return str(info.get_direct_link())
 
 
@@ -331,8 +344,8 @@ class YandexMusicProvider(ProviderPort):
         found: list[dict[str, Any]] = await self._in_thread(_search_sync, query)
         return found
 
-    async def _direct_link(self, info: Any) -> str:
-        return await self._in_thread(_direct_link_sync, info)
+    async def _direct_link(self, track: Any, info: Any) -> str:
+        return await self._in_thread(_direct_link_sync, track, info)
 
     def _to_probe(self, track: Any, infos: list[Any]) -> ProbeResult:
         best = _best_variant(infos)
@@ -381,7 +394,7 @@ class YandexMusicProvider(ProviderPort):
         # 🛑 Прямую ссылку берём последним шагом: она живёт около минуты,
         # запрошенная на этапе probe протухла бы ещё до начала скачивания
         # и отдала бы 410.
-        link = await self._direct_link(best)
+        link = await self._direct_link(track, best)
         dest = Path(dest_dir) / _safe_filename(
             probe, getattr(best, "codec", None)
         )

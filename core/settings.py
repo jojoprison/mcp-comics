@@ -84,6 +84,9 @@ class AppSettings(BaseSettings):
         default=None, alias="TELEGRAM_BOT_TOKEN"
     )
 
+    # Кому писать, что площадка перестала отдавать файлы. Пусто — никому.
+    owner_chat_id: int | None = Field(default=None, alias="OWNER_CHAT_ID")
+
     # Internal API base URL (bot → api). Default for merged process;
     # override in docker-compose
     api_base_url: str = Field(

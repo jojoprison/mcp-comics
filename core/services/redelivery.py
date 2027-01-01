@@ -71,7 +71,7 @@ def pending_job_ids() -> list[str]:
     with session_scope() as s:
         rows = (
             s.query(col(Delivery.job_id))
-            .join(Job, Job.id == Delivery.job_id)
+            .join(Job, col(Job.id) == Delivery.job_id)
             .filter(
                 col(Delivery.delivered_at).is_(None),
                 col(Delivery.attempts) < MAX_ATTEMPTS,

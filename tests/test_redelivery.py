@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 from datetime import datetime
 from pathlib import Path
@@ -225,6 +226,28 @@ async def test_still_failing_job_counts_attempt_and_sends_nothing(
         row = s.query(Delivery).first()
         assert row.attempts == 1
         assert row.delivered_at is None
+
+
+@pytest.mark.asyncio
+async def test_cancelled_retry_keeps_job_pending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _job("job-1", JobStatus.failed.value)
+    _delivery("job-1")
+
+    async def _hang(job_id: str) -> None:
+        with session_scope() as s:
+            s.get(Job, job_id).status = JobStatus.running.value
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(redelivery, "process_job", _hang)
+    # Так arq снимает cron по таймауту.
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(redelivery.redeliver_pending(), 0.05)
+
+    assert redelivery.pending_job_ids() == ["job-1"]
+    with session_scope() as s:
+        assert s.query(Delivery).first().attempts == 1
 
 
 @pytest.mark.asyncio
